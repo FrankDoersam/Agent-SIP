@@ -32,3 +32,9 @@ def read(ident):
         return None
     path=ROOT/(ident+".json")
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def store_rejected(call_id, number):
+    from .calls import CallSession, now
+    session = CallSession(call_id, "inbound", number, state="ended", outcome="rejected", ended_at=now())
+    store(session)

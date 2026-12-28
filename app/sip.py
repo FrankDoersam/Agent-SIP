@@ -516,8 +516,14 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         caller = number.group(1) if number else "unknown"
         if self._local_mode():
             from .local_settings import allowed
-            if not allowed(caller):
+            anonymous = "id" in h.get("privacy", "").lower().split(";") or not re.sub(r"[+().\s-]", "", caller).isdigit()
+            if not allowed(caller, anonymous):
                 log.info("Inbound call excluded by local caller filter")
+                try:
+                    from .call_log import store_rejected
+                    await asyncio.to_thread(store_rejected, h.get("call-id", secrets.token_hex(8)), "anonymous" if anonymous else caller)
+                except Exception:
+                    log.exception("Could not archive rejected call")
                 self._respond(486, "Busy Here", h, addr)
                 return
         log.info("INBOUND call from %s", caller)

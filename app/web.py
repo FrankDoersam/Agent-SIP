@@ -36,6 +36,7 @@ class SteerBody(BaseModel):
 
 class LocalVoiceBody(BaseModel):
     filter_enabled: bool
+    block_anonymous: bool = True
     allowed_number: str = ""
     allowed_numbers: list[str] | None = None
     llm_key: str = "********"
