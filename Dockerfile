@@ -10,9 +10,8 @@ RUN pip install --no-cache-dir -e .
 COPY static/ ./static/
 COPY assets/ ./assets/
 RUN apt-get update && apt-get install -y --no-install-recommends sox libsndfile1 libgomp1 && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir azure-cognitiveservices-speech
 RUN pip install --no-cache-dir num2words==0.5.14
-ENV AGENT_TTS_ENGINE=azure
+ENV AGENT_TTS_ENGINE=gemini-live
 ENV AGENT_STATIC_GREETING=true
 ENV AGENT_VOICE_MODE=local
 

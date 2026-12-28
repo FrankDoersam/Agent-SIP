@@ -7,7 +7,7 @@ import re
 import os
 from pathlib import Path
 from decimal import Decimal
-from .azure_stt import recognize
+from .gemini_live import LiveVoice
 from .local_tts import synthesize, money, number
 from .order_flow import OrderFlow, greeting
 from .gemini_dialog import GeminiDialog
@@ -35,7 +35,7 @@ def answer(text, waiting, cfg):
         return "Wie viele Liter Heizöl benötigen Sie?", True, False
     return "Entschuldigung, geht es um eine Heizölbestellung oder ein Verkaufsangebot?", False, False
 
-class LocalVoice:
+class LegacyLocalVoice:
     def __init__(self, ua, session):
         self.ua, self.session = ua, session
         self.queue = asyncio.Queue(maxsize=250)
@@ -103,3 +103,6 @@ class LocalVoice:
     async def steer(self, text=None, speed=None):
         if text:
             await self.say(text)
+
+# SIP entry point: native Google audio, no Azure dependency.
+LocalVoice = LiveVoice
