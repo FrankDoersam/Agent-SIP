@@ -176,6 +176,7 @@ class RTPProtocol(asyncio.DatagramProtocol):
                 self._jitter.reset()
                 self._receive_remainder = b""
                 self._receive_resample_state = None
+            self._jitter.observe_arrival(asyncio.get_running_loop().time(), int.from_bytes(data[4:8], 'big'))
             if self._jitter.push(seq, payload) and (
                 self._receive_task is None or self._receive_task.done()
             ):
@@ -183,7 +184,8 @@ class RTPProtocol(asyncio.DatagramProtocol):
 
     async def _play_received(self, session):
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._jitter.TARGET_DELAY
+        playout_delay = self._jitter.target_delay()
+        deadline = loop.time() + playout_delay
         silence = b"\xff" if self.ua.config.codec == "pcmu" else b"\xd5"
         decode = pcmu_decode if self.ua.config.codec == "pcmu" else pcma_decode
         try:
@@ -198,7 +200,7 @@ class RTPProtocol(asyncio.DatagramProtocol):
                     return
                 pcm = decode(payload)
                 if not self._receive_remainder:
-                    self._receive_frame_time = deadline - self._jitter.TARGET_DELAY
+                    self._receive_frame_time = deadline - playout_delay
                 self._receive_remainder += pcm
                 processed = []
                 while len(self._receive_remainder) >= FRAME_BYTES:
@@ -215,6 +217,10 @@ class RTPProtocol(asyncio.DatagramProtocol):
                     await session.realtime.send_audio(converted)
                 # G.711 uses one encoded byte per 8 kHz audio sample.
                 deadline += len(payload) / 8000
+                # Increase latency gradually under jitter; shrink only on a new burst.
+                increase = min(.005, max(0.0, self._jitter.target_delay() - playout_delay))
+                deadline += increase
+                playout_delay += increase
                 if deadline < loop.time() - self.PACKET_INTERVAL:
                     deadline = loop.time() + len(payload) / 8000
         except asyncio.CancelledError:
