@@ -7,7 +7,7 @@ import re
 import os
 from pathlib import Path
 from decimal import Decimal
-from vosk import Model, KaldiRecognizer
+from .azure_stt import recognize
 from .local_tts import synthesize, money, number
 from .order_flow import OrderFlow, greeting
 
@@ -71,24 +71,17 @@ class LocalVoice:
         global _model
         outcome = "failed"
         try:
-            if _model is None:
-                _model = await asyncio.to_thread(Model, "/opt/vosk-de")
-            rec = KaldiRecognizer(_model, 16000)
             await asyncio.sleep(.5)
             await self.say(greeting(self.cfg))
-            for _ in range(15):
-                while True:
-                    pcm = await asyncio.wait_for(self.queue.get(), 15)
-                    pcm, self.state = audioop.ratecv(pcm, 2, 1, 24000, 16000, self.state)
-                    if await asyncio.to_thread(rec.AcceptWaveform, pcm):
-                        t = json.loads(rec.Result()).get("text", "")
-                        if t:
-                            break
+            for _ in range(35):
+                t = await recognize(self.queue, self.cfg)
+                if not t:
+                    await self.say("Entschuldigung, könnten Sie das bitte wiederholen?")
+                    continue
                 self.session.add_transcript("caller", t)
                 await self.ua.manager.emit("transcript.final", self.session)
-                response, end = self.flow.reply(t)
+                response, end = await self.flow.reply(t)
                 await self.say(response)
-                rec.Reset()
                 if end:
                     break
             else:

@@ -294,3 +294,5 @@ Piper Thorsten High is bundled at build time. No XTTS license checkbox, PyTorch 
 
 ## Azure AI Speech (current local-agent TTS)
 Piper is replaced by Azure REST TTS. Vosk and order logic remain local. In Agent settings enter the Azure Speech key, region, voice ID, language, speed, pitch, timeout and cache preference. Save then test the voice. The key is masked in API responses and stored in /app/var/local-voice.json (mode 0600). Keep the volume private. Azure receives response text, potentially including personal data. Internet is required; no offline fallback. PCM output is fixed at 24 kHz mono 16-bit for RTP compatibility. Older Piper/XTTS instructions are superseded.
+
+Azure STT now replaces Vosk for local order calls. The existing Speech key and region are reused. OpenPLZ validates street, postal code and locality, not house numbers. Delivery suggestions are not availability checks or bookings. No external scheduling MCP client is connected yet.
