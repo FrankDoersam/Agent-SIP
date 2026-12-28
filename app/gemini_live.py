@@ -73,7 +73,7 @@ class LiveVoice:
         while True:
             pcm = await self.queue.get()
             pcm, self.state = audioop.ratecv(pcm,2,1,24000,16000,self.state)
-            if pcm and audioop.rms(pcm, 2) <= self.silence_threshold:
+            if self.silence_threshold > 0 and pcm and audioop.rms(pcm, 2) <= self.silence_threshold:
                 self.silence_bytes += len(pcm)
                 if self.silence_bytes > 32000:
                     if not self.silence_closed:
@@ -166,7 +166,7 @@ class LiveVoice:
             elif name == "end_call":
                 self.session.usage["end_call_requested"] = True
                 self.ending = True
-                self.end_deadline = asyncio.get_running_loop().time() + 8
+                self.end_deadline = asyncio.get_running_loop().time() + 20
                 result = {"ok":True}
             else:
                 result = {"error":"unknown tool"}
@@ -192,7 +192,7 @@ class LiveVoice:
                 self.session.usage["optimization_version"] = "compact-v2"
                 self.session.usage["system_prompt_chars"] = len(prompt)
                 self.session.usage["tool_schema_chars"] = len(json.dumps(TOOLS, ensure_ascii=False, separators=(",",":")))
-                generation = {"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}}
+                generation = {"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}}
                 # Only use documented thinking controls for recognized model families.
                 model_id = model.removeprefix("models/").lower()
                 if model_id.startswith("gemini-2.5-flash") and ("live" in model_id or "native-audio" in model_id):
@@ -229,6 +229,7 @@ class LiveVoice:
                             raw = await asyncio.wait_for(self.ws.recv(), max(0.01, self.end_deadline - asyncio.get_running_loop().time()))
                     except asyncio.TimeoutError:
                         if self.ending:
+                            await self.ua.rtp.drain(timeout=20)
                             outcome = "completed"
                             break
                         raise
@@ -253,7 +254,7 @@ class LiveVoice:
                     if calls:
                         await self.send({"toolResponse":{"functionResponses":[await self.tool(c) for c in calls]}})
                     if self.ending and (content.get("turnComplete") or content.get("generationComplete")):
-                        await self.ua.rtp.drain(timeout=5)
+                        await self.ua.rtp.drain(timeout=20)
                         outcome = "completed"
                         break
         except asyncio.CancelledError:
