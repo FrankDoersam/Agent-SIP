@@ -240,7 +240,7 @@ class CallManager:
 
     async def hangup(self, remote: bool = False, outcome: str | None = None) -> None:
         session = self.active
-        if not session:
+        if not session or session.ending:
             return
         session.ending = True
         self._cancel_ring_timeout(session)
@@ -249,10 +249,13 @@ class CallManager:
             rtp = getattr(self.sip, "rtp", None)
             if rtp:
                 await rtp.drain()
-            if session.state == "ringing" and session.direction == "outbound":
-                await self.sip.cancel(session)
-            else:
-                await self.sip.bye(session)
+            try:
+                if session.state == "ringing" and session.direction == "outbound":
+                    await self.sip.cancel(session)
+                else:
+                    await self.sip.bye(session)
+            except Exception:
+                log.exception("SIP hangup signaling failed")
         if session.realtime:
             await session.realtime.stop()
         rtp = getattr(self.sip, "rtp", None)

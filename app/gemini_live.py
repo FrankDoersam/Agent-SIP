@@ -27,6 +27,7 @@ class LiveVoice:
         self.state = None
         self.lock = asyncio.Lock()
         self.ending = False
+        self.end_deadline = None
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -57,6 +58,7 @@ class LiveVoice:
                 result = {"id":record(args),"binding":False}
             elif name == "end_call":
                 self.ending = True
+                self.end_deadline = asyncio.get_running_loop().time() + 8
                 result = {"ok":True}
             else:
                 result = {"error":"unknown tool"}
@@ -74,13 +76,23 @@ class LiveVoice:
             if "flash-lite" in model: model = "gemini-4-live"
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)
+                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nNach der Verabschiedung immer sofort end_call aufrufen. Warte nicht auf eine weitere Antwort."
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
                 await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":"Das Telefonat beginnt. Begrüße den Anrufer jetzt."}]}],"turnComplete":True}})
                 pump = asyncio.create_task(self.pump())
-                async for raw in self.ws:
+                while True:
+                    try:
+                        if self.end_deadline is None:
+                            raw = await self.ws.recv()
+                        else:
+                            raw = await asyncio.wait_for(self.ws.recv(), max(0.01, self.end_deadline - asyncio.get_running_loop().time()))
+                    except asyncio.TimeoutError:
+                        if self.ending:
+                            outcome = "completed"
+                            break
+                        raise
                     msg = json.loads(raw)
                     content = msg.get("serverContent",{})
                     for part in content.get("modelTurn",{}).get("parts",[]):
@@ -95,8 +107,8 @@ class LiveVoice:
                     calls = msg.get("toolCall",{}).get("functionCalls",[])
                     if calls:
                         await self.send({"toolResponse":{"functionResponses":[await self.tool(c) for c in calls]}})
-                    if self.ending and content.get("turnComplete"):
-                        await self.ua.rtp.drain(timeout=20)
+                    if self.ending and (content.get("turnComplete") or content.get("generationComplete")):
+                        await self.ua.rtp.drain(timeout=5)
                         outcome = "completed"
                         break
         except asyncio.CancelledError:

@@ -59,6 +59,7 @@ class Dialog:
     cseq: int
     remote_rtp: tuple[str, int] | None = None
     invite_branch: str = ""
+    remote_target: str = ""
 
 
 class RTPProtocol(asyncio.DatagramProtocol):
@@ -508,7 +509,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
                 and self.manager.active.state == "ringing"
                 and self.manager.active.call_id == h.get("call-id")
             ):
-                self._respond(180, "Ringing", h, addr)
+                self._respond(180, "Ringing", {**h, "to": self.dialog.to_header} if self.dialog else h, addr)
                 return
             self._respond(486, "Busy Here", h, addr)
             return
@@ -529,6 +530,11 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         log.info("INBOUND call from %s", caller)
         session = await self.manager.start(h.get("call-id", secrets.token_hex(8)), "inbound", caller)
         self.dialog = Dialog(addr, session.call_id, h.get("from", ""), h.get("to", ""), int(h.get("cseq", "1 ").split()[0]), self._remote_rtp(body))
+        if "tag=" not in self.dialog.to_header:
+            self.dialog.to_header += ";tag=" + self._tag()
+        h = {**h, "to": self.dialog.to_header}
+        contact = re.search(r"<(sips?:[^>]+)>", h.get("contact", ""))
+        self.dialog.remote_target = contact.group(1) if contact else h.get("contact", "").split(";")[0].strip()
         if self.rtp:
             self.rtp.start_sender()
         self._respond(180, "Ringing", h, addr)
@@ -696,6 +702,8 @@ class SIPUserAgent(asyncio.DatagramProtocol):
 
     async def bye(self, session):
         if not self.dialog or not self.transport: return
-        uri = f"sip:{session.number}@{self.config.server_host}"
-        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq + 1} BYE", "Max-Forwards": "70"}
+        uri = self.dialog.remote_target or f"sip:{session.number}@{self.config.server_host}"
+        local, remote = (self.dialog.to_header, self.dialog.from_header) if session.direction == "inbound" else (self.dialog.from_header, self.dialog.to_header)
+        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()}", "From": local, "To": remote, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq + 1} BYE", "Max-Forwards": "70"}
+        log.info("Sending SIP BYE for call %s", session.call_id)
         self.transport.sendto(self._request("BYE", uri, headers), self.dialog.addr); self.dialog = None
