@@ -198,8 +198,14 @@ class CallManager:
 
             async def later():
                 for _ in range(100):
+                    if self.active is not session or session.ending:
+                        return
                     if session.state == "active":
-                        await self.say(call_brief)
+                        try:
+                            if not getattr(self.sip, "_local_mode", lambda: False)():
+                                await self.say(call_brief)
+                        except Exception:
+                            log.exception("Could not deliver outbound call brief")
                         return
                     await asyncio.sleep(.1)
             asyncio.create_task(later())

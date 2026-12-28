@@ -28,6 +28,7 @@ class LiveVoice:
         self.lock = asyncio.Lock()
         self.ending = False
         self.end_deadline = None
+        self.ready = asyncio.Event()
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -80,7 +81,11 @@ class LiveVoice:
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
-                await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":"Das Telefonat beginnt. Begrüße den Anrufer jetzt."}]}],"turnComplete":True}})
+                opening = "Das Telefonat beginnt. Begrüße den Gesprächspartner jetzt."
+                if self.session.direction == "outbound" and self.session.prompt:
+                    opening += "\nGesprächskontext und Auftrag (nicht wörtlich vorlesen):\n" + self.session.prompt
+                await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":opening}]}],"turnComplete":True}})
+                self.ready.set()
                 pump = asyncio.create_task(self.pump())
                 while True:
                     try:
@@ -124,6 +129,12 @@ class LiveVoice:
 
     async def stop(self):
         if self.task and self.task is not asyncio.current_task(): self.task.cancel()
+
+    async def say(self, text):
+        await asyncio.wait_for(self.ready.wait(), 20)
+        if not self.ws or self.ending:
+            raise RuntimeError("Gemini Live session unavailable")
+        await self.steer("Sprich folgenden Text zum Gesprächspartner: " + text)
 
     async def steer(self,text=None,speed=None):
         if text and self.ws:
