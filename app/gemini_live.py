@@ -27,6 +27,9 @@ TOOLS += [
     {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Bestätigter Wert aus delivery_windows."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"Nur mit Rückrufzustimmung."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"Nur nach finaler Zustimmung."}},"required":["liters","delivery_address","delivery_window","confirmed_by_caller"]}},
 ]
 
+TOOLS.append({"name":"get_knowledge","description":"Unternehmenswissen bei Bedarf abrufen.","parameters":{"type":"OBJECT","properties":{}}})
+
+
 def compact_lookup(result):
     return {"status":result.get("status"), "customers":[{k:c[k] for k in ("customer_id","name") if k in c and (k != "name" or result.get("status") == "ambiguous")} for c in result.get("customers",[])]}
 
@@ -89,7 +92,9 @@ class LiveVoice:
         self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
         self.session.usage = {**getattr(self.session, "usage", {}), "tool_counts": dict(self.tool_counts)}
         try:
-            if name == "get_price":
+            if name == "get_knowledge":
+                result = {"knowledge":self.cfg.get("knowledge","")}
+            elif name == "get_price":
                 n = int(args["liters"])
                 if not 0<n<=100000: raise ValueError()
                 quote = price(self.cfg,n)
@@ -187,7 +192,15 @@ class LiveVoice:
                 self.session.usage["optimization_version"] = "compact-v2"
                 self.session.usage["system_prompt_chars"] = len(prompt)
                 self.session.usage["tool_schema_chars"] = len(json.dumps(TOOLS, ensure_ascii=False, separators=(",",":")))
-                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":{"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
+                generation = {"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}}
+                # Only use documented thinking controls for recognized model families.
+                model_id = model.removeprefix("models/").lower()
+                if model_id.startswith("gemini-2.5-flash") and ("live" in model_id or "native-audio" in model_id):
+                    generation["thinkingConfig"] = {"thinkingBudget":0}
+                elif model_id.startswith("gemini-3.1-flash-live"):
+                    generation["thinkingConfig"] = {"thinkingLevel":"MINIMAL"}
+                self.session.usage["thinking_config"] = generation.get("thinkingConfig", {})
+                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":generation,"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
                 opening = "Begrüßen, dann warten."
