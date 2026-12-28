@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes as C
 import ctypes.util
 import logging
+import audioop
 from collections import deque
 
 log = logging.getLogger(__name__)
@@ -133,6 +134,7 @@ class JitterBuffer:
         self.expected = None
         self.started = False
         self.last_size = FRAME_SAMPLES
+        self.last_payload = None
         self.missing = 0
         self.received = self.lost = self.late = self.reordered = self.concealed = 0
 
@@ -156,6 +158,7 @@ class JitterBuffer:
         elif delta >= self.MAX_PACKETS:
             # Resynchronize after a large discontinuity instead of building latency.
             self.packets.clear()
+            self.last_payload = None
             self.expected = seq
             self.missing = 0
         if seq in self.packets:
@@ -179,6 +182,7 @@ class JitterBuffer:
                 self.expected = None
                 self.started = False
                 self.missing = 0
+                self.last_payload = None
                 return None
             if self.packets and self.missing >= self.MAX_MISSING:
                 # A long gap should not accumulate hundreds of milliseconds of silence.
@@ -192,9 +196,16 @@ class JitterBuffer:
             if self.packets:  # trailing silence alone does not prove a packet was lost
                 self.lost += 1
             payload = silence_byte * self.last_size
+            # Conceal only a short gap with attenuated previous speech.
+            if self.packets and self.missing == 1 and self.last_payload:
+                if silence_byte == b"\xff":
+                    payload = audioop.lin2ulaw(audioop.mul(audioop.ulaw2lin(self.last_payload, 2), 2, 0.5), 2)
+                elif silence_byte == b"\xd5":
+                    payload = audioop.lin2alaw(audioop.mul(audioop.alaw2lin(self.last_payload, 2), 2, 0.5), 2)
         else:
             self.missing = 0
             self.last_size = len(payload)
+            self.last_payload = payload
         self.expected = (self.expected + 1) & 0xFFFF
         return payload
 
