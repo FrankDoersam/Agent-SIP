@@ -184,7 +184,7 @@ class LiveVoice:
             key = self.cfg.get("llm_key")
             if not key: raise ValueError("Google API key missing")
             model = self.cfg.get("llm_model","gemini-4-live")
-            if "flash-lite" in model: model = "gemini-4-live"
+            
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
@@ -200,6 +200,9 @@ class LiveVoice:
                 elif model_id.startswith(("gemini-3.1-flash-live", "gemini-4-live")):
                     generation["thinkingConfig"] = {"thinkingLevel":"MINIMAL"}
                 self.session.usage["thinking_config"] = generation.get("thinkingConfig", {})
+                self.session.usage["thinking_policy"] = "minimum_supported"
+                if "thinkingConfig" in generation:
+                    generation["thinkingConfig"]["includeThoughts"] = False
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":generation,"realtimeInputConfig":{"automaticActivityDetection":{"disabled":False,"startOfSpeechSensitivity":"START_SENSITIVITY_LOW","endOfSpeechSensitivity":"END_SENSITIVITY_LOW","prefixPaddingMs":200,"silenceDurationMs":700}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
@@ -243,7 +246,7 @@ class LiveVoice:
                         self.session.usage["interruptions"] = self.session.usage.get("interruptions", 0) + 1
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
-                        if audio.get("data"):
+                        if audio.get("data") and not part.get("thought", False):
                             pcm = base64.b64decode(audio["data"])
                             self.audio_output_bytes += len(pcm)
                             await self.ua.rtp.send_pcm24(pcm)
