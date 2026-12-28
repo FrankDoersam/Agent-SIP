@@ -271,3 +271,7 @@ Environment variables override settings that are not already populated in persis
 ## License and disclaimer
 
 No license file is currently included in this repository; all rights remain with the copyright holder unless a license is added. Agent-SIP can place real telephone calls—follow local calling, recording, consent, privacy, and emergency-services laws, and secure all credentials before deployment.
+
+### Offline greeting test mode
+
+The Docker image defaults to `AGENT_STATIC_GREETING=true`: incoming and answered outgoing calls play a locally generated German WAV greeting and hang up, without OpenAI. Set `AGENT_STATIC_GREETING=false` to restore the realtime voice mode. Outgoing SIP From uses the registered SIP username rather than the agent display caller ID.

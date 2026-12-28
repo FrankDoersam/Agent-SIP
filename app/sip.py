@@ -5,6 +5,7 @@ import audioop
 import contextlib
 import hashlib
 import logging
+import os
 import random
 import re
 import secrets
@@ -463,6 +464,16 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             await self._outbound_authenticate(h, addr, start.startswith("SIP/2.0 407"))
         elif start.startswith("SIP/2.0 180") and h.get("cseq", "").endswith("INVITE"):
             await self._outbound_ringing()
+        elif start.startswith("SIP/2.0 ") and h.get("cseq", "").endswith("INVITE"):
+            log.info("OUTBOUND SIP response: %s", start)
+            if re.match(r"SIP/2.0 [3456]\d\d", start):
+                session = self.manager.active
+                if session and session.direction == "outbound" and self.dialog and h.get("call-id") == self.dialog.call_id:
+                    uri = f"sip:{session.number}@{self.config.server_host}"
+                    headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self.dialog.invite_branch};rport", "From": self.dialog.from_header, "To": h.get("to", self.dialog.to_header), "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} ACK", "Max-Forwards": "70"}
+                    self.transport.sendto(self._request("ACK", uri, headers), addr)
+                    await self.manager.hangup(remote=True, outcome="failed")
+                    self.dialog = None
         elif start.startswith("BYE "):
             self._respond(200, "OK", h, addr); await self.manager.hangup(remote=True); self.dialog = None
         elif start.startswith("OPTIONS "):
@@ -509,6 +520,12 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         if self.rtp:
             self.rtp.start_sender()
         self._respond(180, "Ringing", h, addr)
+        if self._static_mode():
+            session.realtime_ready.set()
+            self._respond(200, "OK", h, addr, self._sdp(), {"Contact": self._contact(), "Content-Type": "application/sdp"})
+            await self.manager.answered(session)
+            asyncio.create_task(self._static_greeting(session))
+            return
         try:
             await asyncio.wait_for(
                 self.manager.prepare_realtime(session),
@@ -528,6 +545,30 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         self._respond(200, "OK", h, addr, sdp, {"Contact": self._contact(), "Content-Type": "application/sdp"})
         await self.manager.answered(session)
 
+    def _static_mode(self):
+        return os.getenv("AGENT_STATIC_GREETING", "").lower() in {"1", "true", "yes"}
+
+    async def _static_greeting(self, session):
+        try:
+            await asyncio.sleep(0.5)
+            if self.manager.active is not session or session.ending:
+                return
+            with wave.open("/app/assets/guten-morgen.wav", "rb") as wav:
+                pcm = wav.readframes(wav.getnframes())
+                if wav.getframerate() != 24000 or wav.getsampwidth() != 2 or wav.getnchannels() != 1:
+                    raise ValueError("Greeting must be 24 kHz mono PCM16")
+            if not self.rtp or not self.dialog or not self.dialog.remote_rtp:
+                raise RuntimeError("No remote RTP endpoint")
+            await self.rtp.send_pcm24(pcm + b"\x00" * 9600)
+            await self.rtp.drain()
+            await asyncio.sleep(0.25)
+            log.info("Static greeting played: Guten Morgen")
+        except Exception:
+            log.exception("Static greeting failed")
+        finally:
+            if self.manager.active is session and not session.ending:
+                await self.manager.hangup(outcome="completed")
+
     async def invite(self, number):
         log.info("OUTBOUND call to %s", number)
         session = await self.manager.start(secrets.token_hex(12), "outbound", number)
@@ -535,7 +576,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             await self.manager.hangup(remote=True)
             raise SIPTransportNotReadyError("SIP transport not ready")
         uri = f"sip:{number}@{self.config.server_host}"
-        tag, branch = self._tag(), self._branch(); headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={branch};rport", "From": f'"{self.manager.agent_name}" <sip:{self.manager.caller_id}@{self.config.server_host}>;tag={tag}', "To": f"<sip:{number}@{self.config.server_host}>", "Call-ID": session.call_id, "CSeq": f"{self.cseq} INVITE", "Contact": self._contact(), "Max-Forwards": "70", "Content-Type": "application/sdp"}
+        tag, branch = self._tag(), self._branch(); headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={branch};rport", "From": f'"{self.manager.agent_name}" <sip:{self.config.username}@{self.config.server_host}>;tag={tag}', "To": f"<sip:{number}@{self.config.server_host}>", "Call-ID": session.call_id, "CSeq": f"{self.cseq} INVITE", "Contact": self._contact(), "Max-Forwards": "70", "Content-Type": "application/sdp"}
         self.dialog = Dialog(self.server, session.call_id, headers["From"], headers["To"], self.cseq, invite_branch=branch); self.cseq += 1
         self.transport.sendto(self._request("INVITE", uri, headers, self._sdp()), self.server)
         session.ring_timeout_task = asyncio.create_task(self._ring_timeout(session))
@@ -564,7 +605,13 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             self.rtp.start_sender()
         uri = re.search(r"<([^>]+)>", h.get("contact", "")); uri = uri.group(1) if uri else f"sip:{self.manager.active.number}@{self.config.server_host}"
         headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} ACK", "Max-Forwards": "70"}
-        self.transport.sendto(self._request("ACK", uri, headers), addr); await self.manager.answered(self.manager.active)
+        self.transport.sendto(self._request("ACK", uri, headers), addr)
+        session = self.manager.active
+        if self._static_mode():
+            session.realtime_ready.set()
+        await self.manager.answered(session)
+        if self._static_mode():
+            asyncio.create_task(self._static_greeting(session))
 
     async def _outbound_authenticate(self, h, addr, proxy=False):
         session = self.manager.active
@@ -583,6 +630,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             "Max-Forwards": "70",
         }
         self.transport.sendto(self._request("ACK", uri, ack_headers), addr)
+        log.info("OUTBOUND INVITE authentication challenge (%s)", challenge_header)
         self.dialog.cseq += 1
         self.dialog.invite_branch = self._branch()
         auth = digest_authorization(
