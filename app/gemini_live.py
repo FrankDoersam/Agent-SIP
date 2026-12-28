@@ -244,9 +244,11 @@ class LiveVoice:
                     content = msg.get("serverContent",{})
                     if content.get("interrupted"):
                         self.session.usage["interruptions"] = self.session.usage.get("interruptions", 0) + 1
+                        dropped = self.ua.rtp.clear_playback()
+                        self.session.usage["interrupted_rtp_packets"] = self.session.usage.get("interrupted_rtp_packets", 0) + dropped
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
-                        if audio.get("data") and not part.get("thought", False):
+                        if audio.get("data") and not part.get("thought", False) and not content.get("interrupted"):
                             pcm = base64.b64decode(audio["data"])
                             self.audio_output_bytes += len(pcm)
                             await self.ua.rtp.send_pcm24(pcm)
