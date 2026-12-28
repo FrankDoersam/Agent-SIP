@@ -216,6 +216,17 @@ class RTPProtocol(asyncio.DatagramProtocol):
         except asyncio.CancelledError:
             raise
 
+    def clear_playback(self):
+        """Discard interrupted model audio without stopping RTP or ambient sound."""
+        dropped = 0
+        while not self.send_queue.empty():
+            self.send_queue.get_nowait()
+            self.send_queue.task_done()
+            dropped += 1
+        self._send_remainder = b""
+        self._send_resample_state = None
+        return dropped
+
     async def drain(self, timeout: float = 5.0):
         """Wait for queued RTP audio to be sent, without delaying forever."""
         try:
