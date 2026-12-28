@@ -10,9 +10,12 @@ from decimal import Decimal
 import websockets
 from .local_settings import load
 from .address import check_address
+from .agent_features import price, slots, record, prompt as business_prompt
 
 log = logging.getLogger(__name__)
 TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER"}},"required":["liters"]}},{"name":"check_address","description":"Straße, PLZ und Ort prüfen, keine Hausnummernprüfung","parameters":{"type":"OBJECT","properties":{"address":{"type":"STRING"}},"required":["address"]}},{"name":"end_call","description":"Nach gesprochener Verabschiedung Anruf beenden","parameters":{"type":"OBJECT","properties":{}}}]
+
+TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}},{"name":"save_inquiry","description":"Nach ausdrücklicher Zustimmung unverbindlichen Kundenwunsch speichern","parameters":{"type":"OBJECT","properties":{"summary":{"type":"STRING"},"customer":{"type":"STRING"},"liters":{"type":"INTEGER"},"address":{"type":"STRING"},"delivery":{"type":"STRING"},"notes":{"type":"STRING"},"callback":{"type":"STRING"}},"required":["summary"]}}]
 
 class LiveVoice:
     def __init__(self, ua, session):
@@ -45,10 +48,13 @@ class LiveVoice:
             if name == "get_price":
                 n = int(args["liters"])
                 if not 0<n<=100000: raise ValueError()
-                p = Decimal("2.00" if n<1000 else "1.95" if n<2000 else "1.85" if n<3000 else "1.80")
-                result = {"liters":n,"price_per_liter":str(p),"total":str(n*p),"binding":False}
+                result = price(self.cfg,n)
             elif name == "check_address":
                 result = {"address":await check_address(args["address"]),"house_number_verified":False}
+            elif name == "suggest_slots":
+                result = slots(self.cfg,args.get("days"),args.get("earliest"))
+            elif name == "save_inquiry":
+                result = {"id":record(args),"binding":False}
             elif name == "end_call":
                 self.ending = True
                 result = {"ok":True}
@@ -68,7 +74,7 @@ class LiveVoice:
             if "flash-lite" in model: model = "gemini-4-live"
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+". Keine echten Buchungen. Nutze Tools für Preise und Adressprüfung. Geschäfts- und Lieferzeiten Mo–Fr 07:00–17:00 Uhr, keine Liefertermine außerhalb dieser Zeiten. Telefonische Aufnahme rund um die Uhr."
+                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")

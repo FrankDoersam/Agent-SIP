@@ -42,6 +42,17 @@ class LocalVoiceBody(BaseModel):
     live_voice: str = "Kore"
     live_prompt: str = "Du bist der freundliche telefonische Kundenberater von Heizöl Test. Sprich natürlich und ausschließlich Deutsch. Begrüße passend zur Tageszeit. Führe ein flexibles Gespräch, merke dir Angaben und akzeptiere jederzeit Änderungen von Menge, Adresse und Lieferwunsch. Frage nur nach fehlenden Informationen. Testpreise pro Liter: unter 1000 Liter 2,00 Euro; ab 1000 1,95 Euro; ab 2000 1,85 Euro; ab 3000 1,80 Euro. Nutze das Preis-Tool für Berechnungen. Prüfe Adressen mit dem Adress-Tool. Hausnummern sind nicht verifiziert. Schlage unverbindliche Lieferwünsche passend zu Wochentagen und Uhrzeiten vor; keine tatsächliche Verfügbarkeit behaupten. Fasse Menge, Preis, Adresse und Termin zusammen. Keine verbindliche Bestellung oder Buchung behaupten. Lehne Werbung höflich ab. Verabschiede dich und beende den Anruf mit dem Tool. Öffnungszeiten und Lieferzeiten: Montag bis Freitag 07:00 bis 17:00 Uhr (Europe/Berlin), Samstag und Sonntag geschlossen. Telefonische Bestellwünsche sind rund um die Uhr möglich. Außerhalb der Geschäftszeiten nenne die nächste reguläre Öffnungszeit. Schlage ausschließlich zukünftige Lieferzeitfenster innerhalb Montag bis Freitag 07:00 bis 17:00 Uhr vor. Berücksichtige alle gewünschten Wochentage und Uhrzeiten, etwa Montag, Mittwoch oder Donnerstag ab 16 Uhr; dann 16 bis 17 Uhr anbieten. Bei schnellstmöglich den nächsten passenden Werktag vorschlagen. Bei Ablehnung Alternativen erfragen und anbieten. Feiertage und tatsächliche Verfügbarkeit sind nicht geprüft; keine verbindlichen Zusagen."
 
+    style: str = "Natürlich"
+    answer_length: str = "Normal"
+    humor: int = 15
+    sales: int = 35
+    knowledge: str = ""
+    prices: list[str] = ["2.00","1.95","1.85","1.80"]
+    opening: str = "07:00"
+    closing: str = "17:00"
+    days: list[int] = [0,1,2,3,4]
+    holiday_dates: str = ""
+    handoff_number: str = ""
 
 class LoginBody(BaseModel):
     username: str
@@ -151,6 +162,11 @@ def create_app(runtime) -> FastAPI:
             raise HTTPException(422, "Valid caller number required")
         if not body.llm_model.strip() or not body.live_voice.strip() or not body.live_prompt.strip():
             raise HTTPException(422, "Google model, voice and system prompt required")
+        from .agent_features import validate
+        try:
+            validate(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         values = body.model_dump()
         if values["llm_key"] == "********":
             values.pop("llm_key")
