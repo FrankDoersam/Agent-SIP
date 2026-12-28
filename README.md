@@ -278,3 +278,5 @@ The Docker image defaults to `AGENT_STATIC_GREETING=true`: incoming and answered
 
 ### Local German oil assistant
 Default Docker mode `AGENT_VOICE_MODE=local` uses Vosk small German speech recognition, eSpeak and deterministic rules, not a generative LLM. No API key. Configure optional `/app/var/local-voice.json` with `greeting`, `decline`, and `prices` (four decimal strings for <1000, <2000, <3000, >=3000 liters). Prices are illustrative nonbinding EUR/liter. Set `AGENT_VOICE_MODE=static` for fixed greeting or `AGENT_VOICE_MODE=openai` and `AGENT_STATIC_GREETING=false` for OpenAI. Persist /app/var. This first version does not take binding orders or collect callback details.
+
+Local voice now defaults to Piper Thorsten Medium, synthesized in a short-lived subprocess and cached on disk under `/app/var/tts-cache`. Set `AGENT_TTS_ENGINE=espeak` for the lightweight fallback. Set `speech_speed` in local-voice.json (default 0.95). German oil quotes spell out liters, euros and cents. Piper model memory is released after each synthesis; actual peak RAM depends on runtime. Static greeting mode still uses its original WAV.

@@ -16,6 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng sox \
 RUN pip install --no-cache-dir vosk==0.3.45 \
     && python -c "import urllib.request,zipfile; urllib.request.urlretrieve('https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip','/tmp/de.zip'); zipfile.ZipFile('/tmp/de.zip').extractall('/opt')" \
     && mv /opt/vosk-model-small-de-0.15 /opt/vosk-de && rm /tmp/de.zip
+RUN pip install --no-cache-dir piper-tts==1.3.0 num2words==0.5.14 \
+    && mkdir -p /opt/piper \
+    && python -c "import urllib.request; base='https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/'; [urllib.request.urlretrieve(base+n,'/opt/piper/'+n) for n in ('de_DE-thorsten-medium.onnx','de_DE-thorsten-medium.onnx.json')]"
+ENV AGENT_TTS_ENGINE=piper
 ENV AGENT_STATIC_GREETING=true
 ENV AGENT_VOICE_MODE=local
 

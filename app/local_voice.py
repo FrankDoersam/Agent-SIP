@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 from decimal import Decimal
 from vosk import Model, KaldiRecognizer
+from .local_tts import synthesize, money, number
 
 log = logging.getLogger(__name__)
 _model = None
 DEFAULT = {
     "greeting": "Guten Morgen, vielen Dank für Ihren Anruf. Wie kann ich Ihnen helfen?",
     "decline": "Vielen Dank für Ihr Angebot. Wir haben derzeit keinen Bedarf. Auf Wiederhören.",
+    "speech_speed": 0.95,
     "prices": ["2.00", "1.95", "1.85", "1.80"]
 }
 
@@ -27,7 +29,7 @@ def answer(text, waiting, cfg):
         n = int(m.group(1).replace(".", "")) if m else next((v for k,v in words.items() if k in t.split()),0)
         if 0 < n <= 100000:
             p = Decimal(cfg["prices"][0 if n<1000 else 1 if n<2000 else 2 if n<3000 else 3])
-            return f"Bei {n} Litern beträgt der unverbindliche Richtpreis {p:.2f} Euro pro Liter. Insgesamt {n*p:.2f} Euro. Bitte lassen Sie den Preis durch einen Mitarbeiter bestätigen. Vielen Dank und auf Wiederhören.".replace(".", ",", 0), False, True
+            return f"Bei {number(n)} Litern beträgt der unverbindliche Richtpreis {money(p)} pro Liter. Insgesamt sind das {money(n*p)}. Bitte lassen Sie den Preis durch einen Mitarbeiter bestätigen. Vielen Dank und auf Wiederhören.", False, True
         return "Wie viele Liter Heizöl benötigen Sie?", True, False
     return "Entschuldigung, geht es um eine Heizölbestellung oder ein Verkaufsangebot?", False, False
 
@@ -51,12 +53,7 @@ class LocalVoice:
     async def say(self, text):
         self.speaking = True
         try:
-            proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "de", "--stdout", text, stdout=asyncio.subprocess.PIPE)
-            wav, _ = await proc.communicate()
-            proc = await asyncio.create_subprocess_exec("sox", "-t", "wav", "-", "-t", "raw", "-r", "24000", "-c", "1", "-b", "16", "-e", "signed-integer", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
-            pcm, _ = await proc.communicate(wav)
-            if proc.returncode or not pcm:
-                raise RuntimeError("Local TTS failed")
+            pcm = await synthesize(text, self.cfg["speech_speed"])
             if self.ua.manager.active is self.session:
                 await self.ua.rtp.send_pcm24(pcm + b"\0"*9600)
                 await self.ua.rtp.drain(timeout=20)
