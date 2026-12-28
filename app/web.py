@@ -140,7 +140,7 @@ def create_app(runtime) -> FastAPI:
         try:
             data = await request.json()
             current = runtime.config.to_dict()
-            for section in ("sip", "voice", "agent", "mcp", "webhook", "ambient", "web"):
+            for section in ("sip", "voice", "agent", "mcp", "ambient", "web"):
                 incoming = data.get(section, {})
                 for key, value in incoming.items():
                     if value != "********": current[section][key] = value

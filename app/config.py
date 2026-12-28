@@ -762,16 +762,6 @@ class MCPConfig:
 
 
 @dataclass
-class WebhookConfig:
-    enabled: bool = True
-    webhook_url: str = ""
-    auth_token: str = ""
-    webhook_url2: str = ""
-    notify_partials_incoming: bool = False
-    notify_partials_outgoing: bool = True
-
-
-@dataclass
 class AmbientConfig:
     enabled: bool = False
     file: str = "office.wav"
@@ -791,15 +781,11 @@ class AppConfig:
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     mcp: MCPConfig = field(default_factory=MCPConfig)
-    webhook: WebhookConfig = field(default_factory=WebhookConfig)
     ambient: AmbientConfig = field(default_factory=AmbientConfig)
     web: WebConfig = field(default_factory=WebConfig)
 
     def validate(self) -> None:
-        # Retain these fields for backward compatibility, but both services are
-        # always enabled. This also normalizes legacy configuration files.
         self.mcp.enabled = True
-        self.webhook.enabled = True
         if not self.sip.server_host.strip():
             raise ValueError("SIP server_host is required")
         self.sip.transport = self.sip.transport.lower()
@@ -847,9 +833,8 @@ class AppConfig:
             value["sip"]["password"] = "********"
         if mask_secrets and value["voice"]["api_key"]:
             value["voice"]["api_key"] = "********"
-        for section in ("mcp", "webhook"):
-            if mask_secrets and value[section]["auth_token"]:
-                value[section]["auth_token"] = "********"
+        if mask_secrets and value["mcp"]["auth_token"]:
+            value["mcp"]["auth_token"] = "********"
         return value
 
     @classmethod
@@ -868,21 +853,11 @@ class AppConfig:
                 agent.outbound_prompt = agent.default_prompt
         if "max_ring_seconds" not in agent_data:
             agent.max_ring_seconds = int(agent.max_rings) * 5
-        webhook_data = data.get("webhook", {})
-        webhook = subset(WebhookConfig, webhook_data)
-        # The former shared setting remains readable, but direction-specific
-        # settings take precedence when both formats are present.
-        if "notify_partials" in webhook_data:
-            if "notify_partials_incoming" not in webhook_data:
-                webhook.notify_partials_incoming = webhook_data["notify_partials"]
-            if "notify_partials_outgoing" not in webhook_data:
-                webhook.notify_partials_outgoing = webhook_data["notify_partials"]
         cfg = cls(
             subset(SIPConfig, data.get("sip", {})),
             subset(VoiceConfig, data.get("voice", {})),
             agent,
             subset(MCPConfig, data.get("mcp", {})),
-            webhook,
             subset(AmbientConfig, data.get("ambient", {})),
             subset(WebConfig, data.get("web", {})),
         )
@@ -904,6 +879,11 @@ class ConfigStore:
 
     def load(self) -> AppConfig:
         data = json.loads(self.path.read_text()) if self.path.exists() else {}
+        if "webhook" in data:
+            data.pop("webhook")
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps(data, indent=2) + "\n")
+            temp.replace(self.path)
         cfg = AppConfig.from_dict(data) if data else AppConfig()
         if not all(marker in cfg.agent.inbound_prompt for marker in INBOUND_PROMPT_MARKERS):
             log.warning("Replacing stale agent inbound prompt with the current default")
@@ -922,28 +902,13 @@ class ConfigStore:
                 temp = self.path.with_suffix(".tmp")
                 temp.write_text(json.dumps(data, indent=2) + "\n")
                 temp.replace(self.path)
-        for prefix, section in (("SIP_", cfg.sip), ("VOICE_", cfg.voice), ("AGENT_", cfg.agent), ("MCP_", cfg.mcp), ("WEBHOOK_", cfg.webhook), ("AMBIENT_", cfg.ambient), ("WEB_", cfg.web)):
+        for prefix, section in (("SIP_", cfg.sip), ("VOICE_", cfg.voice), ("AGENT_", cfg.agent), ("MCP_", cfg.mcp), ("AMBIENT_", cfg.ambient), ("WEB_", cfg.web)):
             section_data = data.get(prefix[:-1].lower(), {})
             for item in fields(section):
                 key = prefix + item.name.upper()
                 current = getattr(section, item.name)
                 if key in os.environ and (item.name not in section_data or not current):
                     setattr(section, item.name, _env_value(os.environ[key], getattr(section, item.name)))
-        for field_name, env_name in (("webhook_url", "WEBHOOK_URL"), ("webhook_url2", "WEBHOOK_URL2")):
-            if env_name in os.environ and (field_name not in data.get("webhook", {}) or not getattr(cfg.webhook, field_name)):
-                setattr(cfg.webhook, field_name, os.environ[env_name])
-        legacy_webhook_partials = os.environ.get("WEBHOOK_NOTIFY_PARTIALS")
-        webhook_data = data.get("webhook", {})
-        if legacy_webhook_partials is not None:
-            for direction in ("incoming", "outgoing"):
-                field_name = f"notify_partials_{direction}"
-                env_name = f"WEBHOOK_NOTIFY_PARTIALS_{direction.upper()}"
-                if (
-                    field_name not in webhook_data
-                    and "notify_partials" not in webhook_data
-                    and env_name not in os.environ
-                ):
-                    setattr(cfg.webhook, field_name, _env_value(legacy_webhook_partials, False))
         if "AGENT_MAX_RINGS" in os.environ and "AGENT_MAX_RING_SECONDS" not in os.environ and "max_ring_seconds" not in data.get("agent", {}):
             cfg.agent.max_ring_seconds = int(cfg.agent.max_rings) * 5
         cfg.validate()

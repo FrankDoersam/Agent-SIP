@@ -16,7 +16,6 @@ from .messages import MessageStore
 from .realtime import RealtimeClient
 from .sip import SIPUserAgent
 from .web import create_app
-from .webhook import WebhookNotifier
 
 
 class MemoryHandler(logging.Handler):
@@ -53,7 +52,6 @@ class Runtime:
         self.mcp_server = None
         self.mcp_task = None
         self.mcp_socket = None
-        self.webhook = None
         handler = MemoryHandler(self.logs); handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         root_logger = logging.getLogger()
         root_logger.setLevel(logging.INFO)
@@ -78,9 +76,7 @@ class Runtime:
         self.calls.inbound_brief = config.agent.inbound_brief
         self.calls.outbound_prompt = config.agent.outbound_prompt
         self.calls.message_store = self.message_store
-        mcp_url = f"http://{config.mcp.host}:{config.mcp.port}"
-        self.webhook = WebhookNotifier(config.webhook, config.agent.name, mcp_url)
-        self.calls.event_handler = self.webhook.dispatch
+        self.calls.event_handler = None
         uv_config = uvicorn.Config(create_mcp_app(self), host=config.mcp.host, port=config.mcp.port, log_level="info")
         self.mcp_server = uvicorn.Server(uv_config)
         # Bind before starting Uvicorn: its bind failure raises SystemExit,
