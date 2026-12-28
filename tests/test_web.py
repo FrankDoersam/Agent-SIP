@@ -60,7 +60,6 @@ def test_status_config_and_controls(tmp_path):
     rt.config.sip.password="sip-secret"
     rt.config.voice.api_key="voice-secret"
     rt.config.mcp.auth_token="mcp-secret"
-    rt.config.webhook.auth_token="webhook-secret"
     client=authenticated_client(rt)
     status = client.get("/api/status").json()
     assert status["sip_registered"] is True
@@ -69,13 +68,12 @@ def test_status_config_and_controls(tmp_path):
     assert cfg["sip"]["password"] == "sip-secret"
     assert cfg["voice"]["api_key"] == "voice-secret"
     assert cfg["mcp"]["auth_token"] == "mcp-secret"
-    assert cfg["webhook"]["auth_token"] == "webhook-secret"
+    assert "webhook" not in cfg
     cfg["agent"]["name"]="Ada"
     assert client.put("/api/config",json=cfg).status_code==200 and rt.config.agent.name=="Ada"
     assert rt.config.sip.password == "sip-secret"
     assert rt.config.voice.api_key == "voice-secret"
     assert rt.config.mcp.auth_token == "mcp-secret"
-    assert rt.config.webhook.auth_token == "webhook-secret"
     assert client.post("/api/call",json={"number":"201"}).status_code==200
     assert client.post("/api/say",json={"text":"hello"}).status_code==409
     assert client.post("/api/hangup").json()=={"ok":True}
@@ -197,12 +195,10 @@ def test_ui_statusbar_has_five_equal_columns(tmp_path):
     assert ".statusbar{grid-template-columns:repeat(5,1fr)" in html
 
 
-def test_ui_places_full_width_agent_block_after_webhook(tmp_path):
+def test_ui_omits_webhook_settings(tmp_path):
     html = authenticated_client(Runtime(tmp_path)).get("/").text
-    agent = '<div class="block full"><h3>Agent</h3><div class="fields" id="agentFields"></div></div>'
-    webhook = '<div class="block"><h3>Webhook</h3><div class="fields" id="webhookFields"></div></div>'
-    assert html.index(agent) > html.index(webhook)
-    assert ".block.full{grid-column:1/-1}" in html
+    assert "webhookFields" not in html
+    assert "Webhook" not in html
 
 
 def test_ui_uses_three_tabs_with_agent_settings_separated(tmp_path):

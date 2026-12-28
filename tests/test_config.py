@@ -61,19 +61,13 @@ def test_config_defaults():
     assert cfg.voice.speed == 1.0
     assert cfg.mcp.enabled is True
     assert (cfg.mcp.host, cfg.mcp.port, cfg.mcp.auth_token) == ("127.0.0.1", 8765, "")
-    assert cfg.webhook.enabled is True
-    assert cfg.webhook.webhook_url == ""
-    assert cfg.webhook.webhook_url2 == ""
-    assert cfg.webhook.auth_token == ""
-    assert cfg.webhook.notify_partials_incoming is False
-    assert cfg.webhook.notify_partials_outgoing is True
     assert (cfg.ambient.enabled, cfg.ambient.file, cfg.ambient.volume) == (False, "office.wav", 0.12)
     assert (cfg.web.enabled, cfg.web.username, cfg.web.password) == (True, "admin", "admin")
 
 
 def test_config_roundtrip_and_mask(tmp_path, monkeypatch):
     path = tmp_path / "config.json"
-    cfg = AppConfig(); cfg.sip.server_host = "pbx.test"; cfg.sip.password = "secret"; cfg.voice.api_key = "sk-test"; cfg.agent.inbound_brief = "Pour Monsieur X"; cfg.agent.default_language = "hy"; cfg.webhook.webhook_url2 = "https://automation.test/events"
+    cfg = AppConfig(); cfg.sip.server_host = "pbx.test"; cfg.sip.password = "secret"; cfg.voice.api_key = "sk-test"; cfg.agent.inbound_brief = "Pour Monsieur X"; cfg.agent.default_language = "hy"
     ConfigStore(path).save(cfg)
     loaded = ConfigStore(path).load()
     assert loaded.agent.inbound_prompt == DEFAULT_AGENT_INSTRUCTIONS
@@ -81,7 +75,6 @@ def test_config_roundtrip_and_mask(tmp_path, monkeypatch):
     assert loaded.agent.outbound_prompt == DEFAULT_OUTBOUND_AGENT_INSTRUCTIONS
     assert loaded.agent.default_language == "hy"
     assert loaded.sip.server_host == "pbx.test"
-    assert loaded.webhook.webhook_url2 == "https://automation.test/events"
     assert loaded.to_dict(True)["voice"]["api_key"] == "********"
     assert loaded.mcp.host == "127.0.0.1" and loaded.mcp.port == 8765
     assert loaded.ambient.file == "office.wav" and loaded.ambient.volume == 0.12
@@ -92,12 +85,6 @@ def test_config_roundtrip_and_mask(tmp_path, monkeypatch):
     monkeypatch.setenv("WEB_PASSWORD", "web-secret")
     assert ConfigStore(path).load().sip.server_port == cfg.sip.server_port
     assert (ConfigStore(path).load().web.username, ConfigStore(path).load().web.password) == ("admin", "admin")
-
-
-def test_webhook_url2_environment_default(tmp_path, monkeypatch):
-    monkeypatch.setenv("WEBHOOK_URL2", "https://automation.test/events")
-    cfg = ConfigStore(tmp_path / "missing.json").load()
-    assert cfg.webhook.webhook_url2 == "https://automation.test/events"
 
 
 def test_stale_inbound_prompt_is_self_healed_without_losing_brief(tmp_path):
@@ -159,41 +146,16 @@ def test_agent_default_language_environment_default(tmp_path, monkeypatch):
 def test_legacy_disabled_services_are_normalized():
     cfg = AppConfig.from_dict({"mcp": {"enabled": False}, "webhook": {"enabled": False}})
     assert cfg.mcp.enabled is True
-    assert cfg.webhook.enabled is True
 
 
-@pytest.mark.parametrize("legacy_value", [True, False])
-def test_legacy_webhook_notify_partials_maps_to_both_directions(legacy_value):
-    cfg = AppConfig.from_dict({"webhook": {"notify_partials": legacy_value}})
-    assert cfg.webhook.notify_partials_incoming is legacy_value
-    assert cfg.webhook.notify_partials_outgoing is legacy_value
-
-
-def test_directional_webhook_partial_settings_override_legacy():
-    cfg = AppConfig.from_dict({"webhook": {
-        "notify_partials": False,
-        "notify_partials_incoming": True,
-    }})
-    assert cfg.webhook.notify_partials_incoming is True
-    assert cfg.webhook.notify_partials_outgoing is False
-
-
-@pytest.mark.parametrize("legacy_value", ["true", "false"])
-def test_legacy_webhook_notify_partials_environment_sets_both(tmp_path, monkeypatch, legacy_value):
-    monkeypatch.setenv("WEBHOOK_NOTIFY_PARTIALS", legacy_value)
-    cfg = ConfigStore(tmp_path / "missing.json").load()
-    expected = legacy_value == "true"
-    assert cfg.webhook.notify_partials_incoming is expected
-    assert cfg.webhook.notify_partials_outgoing is expected
-
-
-def test_legacy_webhook_file_setting_beats_legacy_environment(tmp_path, monkeypatch):
+def test_removed_webhook_config_is_purged(tmp_path, monkeypatch):
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"webhook": {"notify_partials": False}}))
-    monkeypatch.setenv("WEBHOOK_NOTIFY_PARTIALS", "true")
+    path.write_text(json.dumps({"webhook": {"webhook_url": "https://example.test", "auth_token": "old"}, "sip": {"username": "201"}}))
+    monkeypatch.setenv("WEBHOOK_URL", "https://example.test")
     cfg = ConfigStore(path).load()
-    assert cfg.webhook.notify_partials_incoming is False
-    assert cfg.webhook.notify_partials_outgoing is False
+    assert "webhook" not in cfg.to_dict()
+    assert "webhook" not in json.loads(path.read_text())
+    assert cfg.sip.username == "201"
 
 
 def test_legacy_default_prompt_is_direction_fallback():
