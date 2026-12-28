@@ -567,10 +567,8 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             await asyncio.sleep(0.5)
             if self.manager.active is not session or session.ending:
                 return
-            with wave.open("/app/assets/guten-morgen.wav", "rb") as wav:
-                pcm = wav.readframes(wav.getnframes())
-                if wav.getframerate() != 24000 or wav.getsampwidth() != 2 or wav.getnchannels() != 1:
-                    raise ValueError("Greeting must be 24 kHz mono PCM16")
+            from .local_tts import synthesize
+            pcm = await synthesize("Guten Morgen")
             if not self.rtp or not self.dialog or not self.dialog.remote_rtp:
                 raise RuntimeError("No remote RTP endpoint")
             await self.rtp.send_pcm24(pcm + b"\x00" * 9600)
