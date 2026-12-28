@@ -5,6 +5,8 @@ import ctypes as C
 import ctypes.util
 import logging
 import audioop
+import math
+import struct
 from collections import deque
 
 log = logging.getLogger(__name__)
@@ -39,7 +41,9 @@ class SpeechProcessor:
         self.lib = None
         self.echo = self.pre = None
         self.aec = self.agc = self.ns = False
-        self.references = deque(maxlen=32)
+        self.references = deque(maxlen=40)
+        self.echo_delay = 0.0
+        self.echo_frames = 0
         try:
             self.lib = _load_speex()
             self.reset()
@@ -58,6 +62,8 @@ class SpeechProcessor:
         self.echo = self.pre = None
         self.aec = self.agc = self.ns = False
         self.references.clear()
+        self.echo_delay = 0.0
+        self.echo_frames = 0
 
     def reset(self):
         self.close()
@@ -92,6 +98,27 @@ class SpeechProcessor:
         if self.aec and len(pcm) == FRAME_BYTES:
             self.references.append((now, pcm))
 
+    def estimate_delay(self, pcm, capture_time):
+        samples = struct.unpack("<160h", pcm)[::4]
+        energy = sum(x*x for x in samples)
+        if energy < 40 * 300**2:
+            return
+        scores = []
+        for when, candidate in self.references:
+            delay = capture_time - when
+            if not 0 <= delay <= .400:
+                continue
+            ref = struct.unpack("<160h", candidate)[::4]
+            power = sum(x*x for x in ref)
+            if power < 40 * 300**2:
+                continue
+            score = abs(sum(x*y for x,y in zip(samples, ref))) / math.sqrt(energy * power)
+            scores.append((score, delay))
+        scores.sort(reverse=True)
+        if scores and scores[0][0] >= .85 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= .10):
+            target = max(0.0, scores[0][1] - .040)
+            self.echo_delay = .8 * self.echo_delay + .2 * target
+
     def process(self, pcm, capture_time):
         if len(pcm) != FRAME_BYTES or not self.pre:
             return pcm
@@ -100,6 +127,10 @@ class SpeechProcessor:
         if self.aec:
             # Match the most recent playback at the original capture timeline;
             # the adaptive filter models the remaining network/acoustic delay.
+            self.echo_frames += 1
+            if self.echo_frames % 10 == 0:
+                self.estimate_delay(pcm, capture_time)
+            capture_time -= self.echo_delay
             ref = SILENCE_PCM
             for when, candidate in reversed(self.references):
                 if when <= capture_time:
@@ -131,6 +162,9 @@ class JitterBuffer:
 
     def reset(self):
         self.packets = {}
+        self.jitter_seconds = 0.0
+        self.last_arrival = None
+        self.last_timestamp = None
         self.expected = None
         self.started = False
         self.last_size = FRAME_SAMPLES
@@ -141,6 +175,19 @@ class JitterBuffer:
     @staticmethod
     def distance(seq, expected):
         return ((seq - expected + 32768) & 0xFFFF) - 32768
+
+    def observe_arrival(self, arrival, timestamp):
+        if self.last_arrival is not None:
+            ticks = (timestamp - self.last_timestamp) & 0xffffffff
+            if 0 < ticks <= 8000:
+                deviation = abs(arrival - self.last_arrival - ticks / 8000)
+                self.jitter_seconds += (min(deviation, .250) - self.jitter_seconds) / 16
+            elif ticks > 0x80000000:
+                return
+        self.last_arrival, self.last_timestamp = arrival, timestamp
+
+    def target_delay(self):
+        return min(.120, max(self.TARGET_DELAY, .040 + 4 * self.jitter_seconds))
 
     def push(self, seq, payload):
         if self.expected is None:
@@ -210,7 +257,7 @@ class JitterBuffer:
         return payload
 
     def status(self):
-        return {"jitter_buffer": True, "jitter_target_ms": int(self.TARGET_DELAY * 1000),
+        return {"jitter_buffer": True, "jitter_target_ms": round(self.target_delay() * 1000),
                 "packets_received": self.received, "packets_lost": self.lost,
                 "packets_late": self.late, "packets_reordered": self.reordered,
                 "packets_concealed": self.concealed}
