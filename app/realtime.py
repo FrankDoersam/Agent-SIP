@@ -46,7 +46,9 @@ def telephony_to_pcm24(data: bytes, codec: str = "pcmu", state=None, *, return_s
 
 
 def pcm24_to_telephony(data: bytes, codec: str = "pcmu", state=None, *, return_state: bool = False):
-    pcm, state = audioop.ratecv(data, 2, 1, 24000, 8000, state)
+    # Mild stateful low-pass before decimation: reduce high-frequency aliasing
+    # (especially sibilants) without changing receive audio or RTP timing.
+    pcm, state = audioop.ratecv(data, 2, 1, 24000, 8000, state, 3, 1)
     converted = audioop.lin2ulaw(pcm, 2) if codec == "pcmu" else audioop.lin2alaw(pcm, 2)
     return (converted, state) if return_state else converted
 
