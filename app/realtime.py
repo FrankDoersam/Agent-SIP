@@ -5,6 +5,7 @@ import audioop
 import base64
 import json
 import logging
+import struct
 from urllib.parse import urlencode
 from typing import Awaitable, Callable
 
@@ -45,10 +46,41 @@ def telephony_to_pcm24(data: bytes, codec: str = "pcmu", state=None, *, return_s
     return (converted, state) if return_state else converted
 
 
+# Outgoing speech only: conservative de-essing and fourth-order anti-aliasing.
+# Butterworth sections at 3.4 kHz, designed for 24 kHz PCM.
+_TX_LOWPASS = ((0.107881818653, 0.215763637307, 0.107881818653, -0.732624365224, 0.164151639837),
+               (0.142854693492, 0.285709386984, 0.142854693492, -0.970124812923, 0.541543586891))
+
+
+def _tx_biquad(x, coeff, memory):
+    b0, b1, b2, a1, a2 = coeff
+    y = b0 * x + memory[0]
+    memory[0] = b1 * x - a1 * y + memory[1]
+    memory[1] = b2 * x - a2 * y
+    return y
+
+
 def pcm24_to_telephony(data: bytes, codec: str = "pcmu", state=None, *, return_state: bool = False):
-    # Mild stateful low-pass before decimation: reduce high-frequency aliasing
-    # (especially sibilants) without changing receive audio or RTP timing.
-    pcm, state = audioop.ratecv(data, 2, 1, 24000, 8000, state, 3, 1)
+    # State is owned by the RTP sender and reset on interruption / call end.
+    if state is None:
+        state = (None, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0, 0.0, 0.0])
+    rate_state, first, second, detector = state
+    low, high_env, full_env, gain = detector
+    filtered = bytearray(len(data))
+    for offset, (sample,) in enumerate(struct.iter_unpack("<h", data)):
+        # Complementary split, with a fast envelope and smooth release.
+        low += 0.52 * (sample - low)
+        high = sample - low
+        high_env += (0.08 if abs(high) > high_env else 0.004) * (abs(high) - high_env)
+        full_env += (0.08 if abs(sample) > full_env else 0.004) * (abs(sample) - full_env)
+        target = min(0.292, max(0.0, (high_env / max(full_env, 1.0) - 0.32) * 0.9)) if high_env > 120 else 0.0
+        gain += (0.06 if target > gain else 0.003) * (target - gain)
+        value = _tx_biquad(sample - gain * high, _TX_LOWPASS[0], first)
+        value = _tx_biquad(value, _TX_LOWPASS[1], second)
+        struct.pack_into("<h", filtered, offset * 2, max(-32768, min(32767, round(value))))
+    detector[:] = [low, high_env, full_env, gain]
+    pcm, rate_state = audioop.ratecv(bytes(filtered), 2, 1, 24000, 8000, rate_state)
+    state = (rate_state, first, second, detector)
     converted = audioop.lin2ulaw(pcm, 2) if codec == "pcmu" else audioop.lin2alaw(pcm, 2)
     return (converted, state) if return_state else converted
 
