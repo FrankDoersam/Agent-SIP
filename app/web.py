@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from .calls import SIPTransportNotReadyError
 from .config import AppConfig
 from .messages import MessageInput, runtime_message_store
-from .prompts.heizoel_fischer import DEFAULT_HEIZOEL_PROMPT
+from .prompts.heizoel_fischer import DEFAULT_HEIZOEL_PROMPT, DEFAULT_HEIZOEL_STYLE
 
 
 log = logging.getLogger(__name__)
@@ -45,8 +45,8 @@ class LocalVoiceBody(BaseModel):
     live_voice: str = "Kore"
     live_prompt: str = DEFAULT_HEIZOEL_PROMPT
 
-    style: str = "Natürlich"
-    answer_length: str = "Normal"
+    style: str = DEFAULT_HEIZOEL_STYLE
+    answer_length: str = "Kurz"
     humor: int = 15
     sales: int = 35
     knowledge: str = ""

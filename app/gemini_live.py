@@ -14,6 +14,7 @@ from .local_settings import load
 from .address import check_address
 from .agent_features import price, slots, prompt as business_prompt
 from .gp_client import gp_call, GPUnavailable
+from .prompts.heizoel_fischer import GP_TOOL_POLICY
 
 log = logging.getLogger(__name__)
 TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER"}},"required":["liters"]}},{"name":"check_address","description":"Straße, PLZ und Ort prüfen, keine Hausnummernprüfung","parameters":{"type":"OBJECT","properties":{"address":{"type":"STRING"}},"required":["address"]}},{"name":"end_call","description":"Nach gesprochener Verabschiedung Anruf beenden","parameters":{"type":"OBJECT","properties":{}}}]
@@ -188,8 +189,8 @@ class LiveVoice:
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%d %H:%M")+business_prompt(self.cfg)+"\nVorrang: Eine kurze Frage oder Antwort; Abschluss kompakt. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
-                self.session.usage["optimization_version"] = "compact-v2"
+                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%d %H:%M")+business_prompt(self.cfg)+GP_TOOL_POLICY
+                self.session.usage["optimization_version"] = "compact-v3"
                 self.session.usage["system_prompt_chars"] = len(prompt)
                 self.session.usage["tool_schema_chars"] = len(json.dumps(TOOLS, ensure_ascii=False, separators=(",",":")))
                 generation = {"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}}
@@ -206,10 +207,11 @@ class LiveVoice:
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":generation,"realtimeInputConfig":{"automaticActivityDetection":{"disabled":False,"startOfSpeechSensitivity":"START_SENSITIVITY_LOW","endOfSpeechSensitivity":"END_SENSITIVITY_LOW","prefixPaddingMs":200,"silenceDurationMs":700}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
-                opening = "Begrüßen, dann warten."
+                opening = "Sage ausschließlich den passenden Heizöl-Fischer-Tagesgruß. Danach schweigen und auf die erste echte Kundenaussage warten."
                 if self.session.direction == "inbound":
                     number = str(self.session.number or "")
                     if sum(c.isdigit() for c in number) >= 6:
+                        opening += "\nInterne Anrufernummer (nicht vorlesen): " + number
                         try:
                             self.initial_customer_lookup = await asyncio.wait_for(
                                 gp_call("find_customer", {"phone": number}), timeout=3)
@@ -218,7 +220,7 @@ class LiveVoice:
                     if self.initial_customer_lookup is not None:
                         opening += "\nInterner GP-Suchstatus (nicht vorlesen): " + json.dumps(compact_lookup(self.initial_customer_lookup), ensure_ascii=False, separators=(",",":"))
                     else:
-                        opening += "\nBei Bestellung find_customer; Name als Fallback."
+                        opening += "\nErst bei Bestellwunsch find_customer; Name nur bei Bedarf."
                 if self.session.direction == "outbound" and self.session.prompt:
                     opening += "\nGesprächskontext und Auftrag (nicht wörtlich vorlesen):\n" + self.session.prompt
                 await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":opening}]}],"turnComplete":True}})

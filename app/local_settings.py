@@ -3,7 +3,7 @@ import json
 import os
 import re
 import tempfile
-from .prompts.heizoel_fischer import DEFAULT_HEIZOEL_PROMPT
+from .prompts.heizoel_fischer import DEFAULT_HEIZOEL_PROMPT, DEFAULT_HEIZOEL_STYLE
 from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
@@ -12,7 +12,7 @@ DEFAULTS = {"filter_enabled": False, "allowed_number": "",
 
 DEFAULTS["allowed_numbers"] = []
 DEFAULTS["block_anonymous"] = True
-DEFAULTS.update({"style":"Natürlich","answer_length":"Normal","humor":15,"sales":35,"knowledge":"","prices":["2.00","1.95","1.85","1.80"],"opening":"07:00","closing":"17:00","days":[0,1,2,3,4],"holiday_dates":"","handoff_number":""})
+DEFAULTS.update({"style":DEFAULT_HEIZOEL_STYLE,"answer_length":"Kurz","humor":15,"sales":35,"knowledge":"","prices":["2.00","1.95","1.85","1.80"],"opening":"07:00","closing":"17:00","days":[0,1,2,3,4],"holiday_dates":"","handoff_number":""})
 
 def normalize(number):
     n = re.sub(r"[\s().-]", "", number)
