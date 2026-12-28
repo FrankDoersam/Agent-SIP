@@ -1,0 +1,29 @@
+name: VoicePilot GP and MCP tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/gp_client.py'
+      - 'app/gemini_live.py'
+      - 'app/agent_features.py'
+      - 'app/prompts/**'
+      - 'app/mcp.py'
+      - 'app/mcp_bridge.py'
+      - 'app/config.py'
+      - 'tests/test_gp_integration.py'
+      - '.github/workflows/voicepilot-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q app
+      - run: pytest -q tests/test_gp_integration.py tests/test_mcp.py tests/test_config.py
