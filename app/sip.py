@@ -301,7 +301,17 @@ class RTPProtocol(asyncio.DatagramProtocol):
         return dropped
 
     async def drain(self, timeout: float = 5.0):
-        """Wait for queued RTP audio to be sent, without delaying forever."""
+        """Flush the final partial speech frame and wait for queued RTP audio."""
+        if self._send_remainder and self.sender_task and not self.sender_task.done():
+            silence = b"\xff" if self.ua.config.codec == "pcmu" else b"\xd5"
+            tail = self._send_remainder
+            self._send_remainder = b""
+            try:
+                await asyncio.wait_for(
+                    self.send_queue.put(tail.ljust(self.PACKET_SIZE, silence)), timeout
+                )
+            except TimeoutError:
+                log.warning("Timed out flushing final RTP speech frame")
         try:
             await asyncio.wait_for(self.send_queue.join(), timeout)
         except TimeoutError:
