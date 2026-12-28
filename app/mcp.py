@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hmac
+import re
+
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
@@ -20,10 +23,10 @@ TOOLS = [
 
 
 GP_TOOLS = [
-    {"name":"find_customer","description":"Search for an existing business partner by normalized incoming phone number; if no match, use their spoken first/last name or company name. Returns candidate IDs only, NOT verified identities. Never guess on ambiguous matches.","inputSchema":{"type":"object","properties":{"phone":{"type":["string","null"],"description":"Incoming caller ID / contact phone, if available."},"name":{"type":["string","null"],"description":"Spoken customer or company name, fallback when number is absent/unknown."}}}},
-    {"name":"confirm_customer","description":"Verify the selected partner using spoken name AND stored phone number or postcode before reading stored addresses or saving data. Returns an opaque verification_token. Never speak or expose it to the caller.","inputSchema":{"type":"object","properties":{"customer_id":{"type":"string"},"name":{"type":"string"},"phone":{"type":["string","null"]},"postal_code":{"type":["string","null"]}},"required":["customer_id","name"]}},
-    {"name":"create_customer","description":"With explicit spoken consent, create a GP of role Sonstige in inertia_dev, with person first/last name OR company name, telephone number and full delivery address. Returns verified customer and token; never create duplicates.","inputSchema":{"type":"object","properties":{"first_name":{"type":["string","null"]},"last_name":{"type":["string","null"]},"company":{"type":["string","null"]},"phone":{"type":"string"},"street":{"type":"string"},"house_number":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"confirmed_by_caller":{"type":"boolean"}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
-    {"name":"save_order_note","description":"After explicit final order consent and successful customer verification, append a nonbinding oil order request to GP notes. Server computes price from configured litre tiers. Idempotency request_id UUID must be stable across retries. Do NOT report success unless saved=true.","inputSchema":{"type":"object","properties":{"customer_id":{"type":"string"},"verification_token":{"type":"string"},"request_id":{"type":"string","description":"UUID, stable for retries."},"liters":{"type":"integer","minimum":1,"maximum":100000},"delivery_address":{"type":"string"},"delivery_window":{"type":"string"},"urgent":{"type":"boolean"},"callback_requested":{"type":"boolean"},"callback_number":{"type":["string","null"]},"notes":{"type":["string","null"]},"confirmed_by_caller":{"type":"boolean"}},"required":["customer_id","verification_token","request_id","liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+    {"name":"find_customer","description":"Find GP by phone or spoken name; verify before use.","inputSchema":{"type":"object","properties":{"phone":{"type":["string","null"],"description":"Incoming caller ID / contact phone, if available."},"name":{"type":["string","null"],"description":"Spoken customer or company name, fallback when number is absent/unknown."}}}},
+    {"name":"confirm_customer","description":"Verify GP with spoken name and phone/postcode. Keep token private.","inputSchema":{"type":"object","properties":{"customer_id":{"type":"string"},"name":{"type":"string"},"phone":{"type":["string","null"]},"postal_code":{"type":["string","null"]}},"required":["customer_id","name"]}},
+    {"name":"create_customer","description":"Create GP Sonstige with consent, name/company, phone and address.","inputSchema":{"type":"object","properties":{"first_name":{"type":["string","null"]},"last_name":{"type":["string","null"]},"company":{"type":["string","null"]},"phone":{"type":"string"},"street":{"type":"string"},"house_number":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"confirmed_by_caller":{"type":"boolean"}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Save confirmed nonbinding wish; stable UUID; success only saved=true.","inputSchema":{"type":"object","properties":{"customer_id":{"type":"string"},"verification_token":{"type":"string"},"request_id":{"type":"string","description":"UUID, stable for retries."},"liters":{"type":"integer","minimum":1,"maximum":100000},"delivery_address":{"type":"string"},"delivery_window":{"type":"string"},"urgent":{"type":"boolean"},"callback_requested":{"type":"boolean"},"callback_number":{"type":["string","null"]},"notes":{"type":["string","null"]},"confirmed_by_caller":{"type":"boolean"}},"required":["customer_id","verification_token","request_id","liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
 ]
 TOOLS.extend(GP_TOOLS)
 
@@ -45,7 +48,7 @@ def create_mcp_app(runtime) -> FastAPI:
 
     async def authorize(authorization: str | None = Header(default=None)):
         token = runtime.config.mcp.auth_token
-        if len(token) < 32 or authorization != f"Bearer {token}":
+        if len(token) < 32 or not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "invalid or missing bearer token", headers={"WWW-Authenticate": "Bearer"})
 
     @app.get("/status", dependencies=[Depends(authorize)])
@@ -81,6 +84,10 @@ def create_mcp_app(runtime) -> FastAPI:
             elif tool_name in {"find_customer", "confirm_customer", "create_customer"}:
                 result = await gp_call(tool_name, args)
             elif tool_name == "save_order_note":
+                if args.get("confirmed_by_caller") is not True:
+                    raise ValueError("Explicit caller confirmation required")
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}-\d{2}:\d{2}", str(args.get("delivery_window", ""))):
+                    raise ValueError("Delivery date and time window required")
                 quote = price(load_voice(), int(args["liters"]))
                 from decimal import Decimal
                 price_eur = str(Decimal(quote["total"]).quantize(Decimal("0.01")))
