@@ -84,3 +84,21 @@ async def test_rtp_receive_reorders_in_single_worker_and_cleans_up():
         await rtp.stop_sender()
     assert rtp._receive_task is None
     assert rtp.audio_quality()["packets_received"] == 0
+
+
+@pytest.mark.parametrize("silence,encode,decode", [
+    (b"\xff", "lin2ulaw", "ulaw2lin"),
+    (b"\xd5", "lin2alaw", "alaw2lin"),
+])
+def test_isolated_loss_preserves_attenuated_audio(silence, encode, decode):
+    import audioop
+    jitter = JitterBuffer()
+    frame = getattr(audioop, encode)(struct.pack("<160h", *([4000] * 160)), 2)
+    jitter.push(10, frame)
+    jitter.push(12, frame)
+    assert jitter.pop(silence) == frame
+    concealed = jitter.pop(silence)
+    level = audioop.rms(getattr(audioop, decode)(concealed, 2), 2)
+    assert 1000 < level < 3000
+    assert jitter.pop(silence) == frame
+    assert jitter.pop(silence) == silence * 160
