@@ -20,7 +20,7 @@ services:
       VOICE_MODEL: ${VOICE_MODEL:-gpt-realtime-2.1}
       VOICE_VOICE: ${VOICE_VOICE:-marin}
       MCP_HOST: ${MCP_HOST:-0.0.0.0}
-      MCP_PORT: ${MCP_PORT:-8765}
+      MCP_PORT: ${MCP_PORT:-8766}
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_URL2: ${WEBHOOK_URL2:-}

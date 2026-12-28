@@ -757,7 +757,7 @@ class AgentConfig:
 class MCPConfig:
     enabled: bool = True
     host: str = "127.0.0.1"
-    port: int = 8765
+    port: int = 8766
     auth_token: str = ""
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -51,6 +52,7 @@ class Runtime:
         self.logs = deque(maxlen=200)
         self.mcp_server = None
         self.mcp_task = None
+        self.mcp_socket = None
         self.webhook = None
         handler = MemoryHandler(self.logs); handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         root_logger = logging.getLogger()
@@ -81,7 +83,23 @@ class Runtime:
         self.calls.event_handler = self.webhook.dispatch
         uv_config = uvicorn.Config(create_mcp_app(self), host=config.mcp.host, port=config.mcp.port, log_level="info")
         self.mcp_server = uvicorn.Server(uv_config)
-        self.mcp_task = asyncio.create_task(self.mcp_server.serve())
+        # Bind before starting Uvicorn: its bind failure raises SystemExit,
+        # which otherwise terminates the entire SIP/web event loop.
+        sock = None
+        try:
+            family, kind, proto, _, address = socket.getaddrinfo(config.mcp.host, config.mcp.port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0]
+            sock = socket.socket(family, kind, proto)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            sock.listen(128)
+            sock.setblocking(False)
+            self.mcp_socket = sock
+            self.mcp_task = asyncio.create_task(self.mcp_server.serve(sockets=[sock]))
+        except OSError as exc:
+            if sock is not None:
+                sock.close()
+            self.mcp_server = None
+            logging.getLogger(__name__).error("MCP port %s unavailable: %s; SIP and web continue. Change MCP port in Settings.", config.mcp.port, exc)
         if not self.start_sip: return
         self.sip = SIPUserAgent(config.sip, self.calls, config.ambient); self.calls.sip = self.sip
         async def realtime_factory(call):
@@ -104,6 +122,9 @@ class Runtime:
             self.mcp_server.should_exit = True
         if self.mcp_task:
             await self.mcp_task
+        if self.mcp_socket is not None:
+            self.mcp_socket.close()
+            self.mcp_socket = None
         self.mcp_server = self.mcp_task = None
 
 
