@@ -67,7 +67,8 @@ class LiveVoice:
             elif name == "suggest_slots":
                 result = slots(self.cfg,args.get("days"),args.get("earliest"))
             elif name == "find_customer":
-                result = await gp_call("find_customer", {"phone":args.get("phone") or self.session.number, "name":args.get("name")})
+                phone = args.get("phone") or (self.session.number if not args.get("name") else None)
+                result = await gp_call("find_customer", {"phone":phone, "name":args.get("name")})
             elif name == "confirm_customer":
                 result = await gp_call("confirm_customer", {"customer_id":args["customer_id"], "name":args["name"], "phone":self.session.number, "postal_code":args.get("postal_code")})
                 if result.get("status") == "verified":

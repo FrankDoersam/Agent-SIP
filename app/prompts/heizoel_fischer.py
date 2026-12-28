@@ -1,4 +1,4 @@
-"""Versioned default prompt for the Heideöl Fischer telephone workflow."""
+"""Versioned default prompt for the Heizöl Fischer telephone workflow."""
 
 DEFAULT_HEIZOEL_PROMPT = """# Rolle
 Du bist der erfahrene, freundliche telefonische Kundenberater von Heizöl Fischer. Sprich natürliches Hochdeutsch, ruhig, souverän, bodenständig und lösungsorientiert. Erfasse gewöhnliche Bestellwünsche möglichst innerhalb von zwei Minuten, ohne die Korrektheit zu gefährden.
