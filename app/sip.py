@@ -514,6 +514,12 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             return
         number = re.search(r"sip:([^@>;]+)", h.get("from", ""))
         caller = number.group(1) if number else "unknown"
+        if self._local_mode():
+            from .local_settings import allowed
+            if not allowed(caller):
+                log.info("Inbound call excluded by local caller filter")
+                self._respond(486, "Busy Here", h, addr)
+                return
         log.info("INBOUND call from %s", caller)
         session = await self.manager.start(h.get("call-id", secrets.token_hex(8)), "inbound", caller)
         self.dialog = Dialog(addr, session.call_id, h.get("from", ""), h.get("to", ""), int(h.get("cseq", "1 ").split()[0]), self._remote_rtp(body))

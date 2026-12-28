@@ -8,10 +8,11 @@ from decimal import Decimal
 from pathlib import Path
 from .local_tts import money, number
 
-def greeting():
+def greeting(cfg=None):
+    cfg = cfg or {}
     hour = datetime.now(ZoneInfo("Europe/Berlin")).hour
     salutation = "Guten Morgen" if hour < 11 else "Guten Tag" if hour < 18 else "Guten Abend"
-    return salutation + " bei Heizöl Test. Wie kann ich Ihnen helfen?"
+    return salutation + " bei " + cfg.get("business_name", "Heizöl Test") + ". " + cfg.get("greeting_prompt", "Wie kann ich Ihnen helfen?")
 
 def quantity(text):
     t = text.lower()

@@ -34,6 +34,13 @@ class SteerBody(BaseModel):
     speed: float | None = None
 
 
+class LocalVoiceBody(BaseModel):
+    filter_enabled: bool
+    allowed_number: str
+    business_name: str
+    greeting_prompt: str
+
+
 class LoginBody(BaseModel):
     username: str
     password: str
@@ -128,6 +135,22 @@ def create_app(runtime) -> FastAPI:
             return {"ok": True}
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/local-voice")
+    async def get_local_voice():
+        from .local_settings import load, DEFAULTS
+        cfg = load()
+        return {key: cfg[key] for key in DEFAULTS}
+
+    @app.put("/api/local-voice")
+    async def put_local_voice(body: LocalVoiceBody):
+        from .local_settings import save, normalize
+        if body.filter_enabled and not normalize(body.allowed_number).isdigit():
+            raise HTTPException(422, "Valid caller number required")
+        if not body.business_name.strip() or len(body.business_name) > 100 or len(body.greeting_prompt) > 500:
+            raise HTTPException(422, "Invalid greeting settings")
+        save(body.model_dump())
+        return {"ok": True}
 
     @app.get("/api/ambient/files")
     async def ambient_files():

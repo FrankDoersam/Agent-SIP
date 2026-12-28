@@ -45,6 +45,8 @@ class LocalVoice:
         path = Path("/app/var/local-voice.json")
         if path.exists():
             self.cfg.update(json.loads(path.read_text()))
+        from .local_settings import load
+        self.cfg.update(load())
         self.flow = OrderFlow(self.cfg)
 
     async def send_audio(self, pcm):
@@ -72,7 +74,7 @@ class LocalVoice:
                 _model = await asyncio.to_thread(Model, "/opt/vosk-de")
             rec = KaldiRecognizer(_model, 16000)
             await asyncio.sleep(.5)
-            await self.say(greeting())
+            await self.say(greeting(self.cfg))
             for _ in range(15):
                 while True:
                     pcm = await asyncio.wait_for(self.queue.get(), 15)
