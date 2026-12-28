@@ -36,7 +36,8 @@ class SteerBody(BaseModel):
 
 class LocalVoiceBody(BaseModel):
     filter_enabled: bool
-    allowed_number: str
+    allowed_number: str = ""
+    allowed_numbers: list[str] | None = None
     llm_key: str = "********"
     llm_model: str = "gemini-4-live"
     live_voice: str = "Kore"
@@ -158,8 +159,9 @@ def create_app(runtime) -> FastAPI:
     @app.put("/api/local-voice")
     async def put_local_voice(body: LocalVoiceBody):
         from .local_settings import save, normalize
-        if body.filter_enabled and not normalize(body.allowed_number).isdigit():
-            raise HTTPException(422, "Valid caller number required")
+        numbers = body.allowed_numbers if body.allowed_numbers is not None else ([body.allowed_number] if body.allowed_number else [])
+        if len(numbers) > 500 or any(not normalize(n).isdigit() for n in numbers):
+            raise HTTPException(422, "Ungültige Rufnummer in der Whitelist")
         if not body.llm_model.strip() or not body.live_voice.strip() or not body.live_prompt.strip():
             raise HTTPException(422, "Google model, voice and system prompt required")
         from .agent_features import validate
@@ -168,6 +170,7 @@ def create_app(runtime) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         values = body.model_dump()
+        values["allowed_numbers"] = list(dict.fromkeys(normalize(n) for n in numbers))
         if values["llm_key"] == "********":
             values.pop("llm_key")
         save(values)
