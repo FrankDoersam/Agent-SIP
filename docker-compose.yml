@@ -17,6 +17,9 @@ services:
       MCP_HOST: ${MCP_HOST:-0.0.0.0}
       MCP_PORT: ${MCP_PORT:-8766}
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      # Target Laravel inertia_dev integration; supply the same secret on its server.
+      VOICEPILOT_GP_API_URL: ${VOICEPILOT_GP_API_URL:-}
+      VOICEPILOT_GP_TOKEN: ${VOICEPILOT_GP_TOKEN:-}
       AGENT_NAME: ${AGENT_NAME:-Agent}
       AGENT_CALLER_ID: ${AGENT_CALLER_ID:-}
       AGENT_MAX_RINGS: ${AGENT_MAX_RINGS:-6}

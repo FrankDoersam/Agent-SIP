@@ -4,18 +4,28 @@ import audioop
 import base64
 import json
 import logging
+import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 import websockets
 from .local_settings import load
 from .address import check_address
-from .agent_features import price, slots, record, prompt as business_prompt
+from .agent_features import price, slots, prompt as business_prompt
+from .gp_client import gp_call, GPUnavailable
+from .prompts.heizoel_fischer import GP_TOOL_POLICY
 
 log = logging.getLogger(__name__)
 TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER"}},"required":["liters"]}},{"name":"check_address","description":"Straße, PLZ und Ort prüfen, keine Hausnummernprüfung","parameters":{"type":"OBJECT","properties":{"address":{"type":"STRING"}},"required":["address"]}},{"name":"end_call","description":"Nach gesprochener Verabschiedung Anruf beenden","parameters":{"type":"OBJECT","properties":{}}}]
 
-TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}},{"name":"save_inquiry","description":"Nach ausdrücklicher Zustimmung unverbindlichen Kundenwunsch speichern","parameters":{"type":"OBJECT","properties":{"summary":{"type":"STRING"},"customer":{"type":"STRING"},"liters":{"type":"INTEGER"},"address":{"type":"STRING"},"delivery":{"type":"STRING"},"notes":{"type":"STRING"},"callback":{"type":"STRING"}},"required":["summary"]}}]
+TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}},]
+
+TOOLS += [
+    {"name":"find_customer","description":"Geschäftspartner anhand der vom Telefon übermittelten Rufnummer oder eines vom Anrufer genannten Namens suchen. Eine Zuordnung muss anschließend mit confirm_customer geprüft werden; bei Mehrfachtreffern nie raten.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
+    {"name":"confirm_customer","description":"Einen gefundenen GP eindeutig mit ausgesprochenem Namen plus gespeicherter Rufnummer oder Postleitzahl prüfen. Erst nach Erfolg gespeicherte Anschrift nutzen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
+    {"name":"create_customer","description":"Nach ausdrücklicher Zustimmung einen neuen GP in inertia_dev anlegen (Rolle Sonstige). Nur nach erfolgloser Suche; vollständiger Name oder Firma, Telefonnummer, Straße, Hausnummer, PLZ und Ort erforderlich.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Nach eindeutiger mündlicher Bestätigung den unverbindlichen Heizöl-Bestellwunsch zum verifizierten Geschäftspartner in dessen Notizen speichern. Gesamtpreis wird SERVERSEITIG mit get_price berechnet; keine Lieferzusage. Nur nach saved=true Erfolg bestätigen.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Vom Kunden bestätigter Wunschtermin/Zeitraum (keine garantierte Verfügbarkeit)."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+]
 
 class LiveVoice:
     def __init__(self, ua, session):
@@ -29,6 +39,7 @@ class LiveVoice:
         self.ending = False
         self.end_deadline = None
         self.ready = asyncio.Event()
+        self.customer_context = None
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -55,15 +66,51 @@ class LiveVoice:
                 result = {"address":await check_address(args["address"]),"house_number_verified":False}
             elif name == "suggest_slots":
                 result = slots(self.cfg,args.get("days"),args.get("earliest"))
-            elif name == "save_inquiry":
-                result = {"id":record(args),"binding":False}
+            elif name == "find_customer":
+                result = await gp_call("find_customer", {"phone":args.get("phone") or self.session.number, "name":args.get("name")})
+            elif name == "confirm_customer":
+                result = await gp_call("confirm_customer", {"customer_id":args["customer_id"], "name":args["name"], "phone":self.session.number, "postal_code":args.get("postal_code")})
+                if result.get("status") == "verified":
+                    self.customer_context = result
+                    result = {k:v for k,v in result.items() if k != "verification_token"}
+            elif name == "create_customer":
+                result = await gp_call("create_customer", args)
+                if result.get("status") == "verified":
+                    self.customer_context = result
+                    result = {k:v for k,v in result.items() if k != "verification_token"}
+            elif name == "save_order_note":
+                if not self.customer_context:
+                    result = {"error":"Kunde noch nicht bestätigt; zuerst confirm_customer oder create_customer ausführen."}
+                elif args.get("confirmed_by_caller") is not True:
+                    result = {"error":"Ausdrückliche Zustimmung des Kunden erforderlich."}
+                else:
+                    n = int(args["liters"])
+                    quote = price(self.cfg, n)
+                    payload = {
+                        "customer_id":self.customer_context["customer_id"],
+                        "verification_token":self.customer_context["verification_token"],
+                        "request_id":str(uuid.uuid5(uuid.NAMESPACE_URL, "voicepilot:"+self.session.call_id)),
+                        "confirmed_by_caller":True,
+                        "liters":n,
+                        "total_price_eur":str(__import__("decimal").Decimal(quote["total"]).quantize(__import__("decimal").Decimal("0.01"))),
+                        "delivery_address":args["delivery_address"],
+                        "delivery_window":args["delivery_window"],
+                        "urgent":args["urgent"],
+                        "callback_requested":args["callback_requested"],
+                        "callback_number":args.get("callback_number"),
+                        "notes":args.get("notes") or "",
+                    }
+                    result = await gp_call("save_order_note", payload)
             elif name == "end_call":
                 self.ending = True
                 self.end_deadline = asyncio.get_running_loop().time() + 8
                 result = {"ok":True}
             else:
                 result = {"error":"unknown tool"}
+        except (GPUnavailable, ValueError, KeyError) as exc:
+            result = {"error":str(exc) if isinstance(exc, GPUnavailable) else "Tool-Eingabe unvollständig oder ungültig."}
         except Exception:
+            log.exception("Gemini tool failed: %s", name)
             result = {"error":"Tool konnte Anfrage nicht verarbeiten"}
         return {"id":call.get("id"),"name":name,"response":result}
 
@@ -77,7 +124,7 @@ class LiveVoice:
             if "flash-lite" in model: model = "gemini-4-live"
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nNach der Verabschiedung immer sofort end_call aufrufen. Warte nicht auf eine weitere Antwort."
+                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\n"+GP_TOOL_POLICY+"\nNach der Verabschiedung immer sofort end_call aufrufen. Warte nicht auf eine weitere Antwort."
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")

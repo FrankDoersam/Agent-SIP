@@ -11,3 +11,10 @@ Existing call records and configuration volumes are not deleted by an image upda
 
 ## License
 See LICENSE.
+
+## VoicePilot GP / inertia_dev
+The Laravel app exposes authenticated endpoints at `https://<inertia-host>/api/voicepilot/` (customers/lookup, customers/verify, customers, orders/note). Configure `VOICEPILOT_BRIDGE_TOKEN` on inertia_dev and the **same 32+ character secret** as `VOICEPILOT_GP_TOKEN` in Agent-SIP. Configure `VOICEPILOT_GP_API_URL=https://<inertia-host>/api/voicepilot` on Agent-SIP. Never commit tokens. For local testing, use a reachable HTTPS proxy or an explicitly trusted private network.
+
+Agent-SIP's own tool-control API is `http://<agent-sip-host>:8766/tools` and `POST /call`. Its independent bearer token is `MCP_AUTH_TOKEN` (see Settings → MCP); it is not the ERP token. The control endpoints are an HTTP tool API; `app.mcp_bridge` provides a standard MCP stdio bridge for MCP clients. Only expose the control port behind a trusted network/firewall.
+
+The GP integration identifies customers by phone or name, verifies name plus phone/postcode, creates new partners with role `other` and full addresses, and stores **unconfirmed order requests as timestamped, idempotent GP notes** after caller consent. This does not create a binding OilOrder or confirm delivery availability. If the GP API is unavailable, no successful save may be claimed.
