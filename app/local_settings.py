@@ -7,7 +7,7 @@ from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
 DEFAULTS = {"filter_enabled": True, "allowed_number": "017684835031",
-            "xtts_license_accepted": False, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
+            "azure_key": "", "azure_region": "westeurope", "azure_voice": "de-DE-KatjaNeural", "azure_language": "de-DE", "azure_pitch": 0, "azure_timeout": 10, "speech_speed": 0.95, "tts_cache": True, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
 
 def normalize(number):
     n = re.sub(r"[\s().-]", "", number)
@@ -31,6 +31,7 @@ def save(values):
     with tempfile.NamedTemporaryFile(mode="w", dir=PATH.parent, delete=False, encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         tmp = Path(f.name)
+    tmp.chmod(0o600)
     tmp.replace(PATH)
 
 

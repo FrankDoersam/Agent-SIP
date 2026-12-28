@@ -39,7 +39,14 @@ class LocalVoiceBody(BaseModel):
     allowed_number: str
     business_name: str
     greeting_prompt: str
-    xtts_license_accepted: bool = False
+    azure_key: str = "********"
+    azure_region: str = "westeurope"
+    azure_voice: str = "de-DE-KatjaNeural"
+    azure_language: str = "de-DE"
+    azure_pitch: int = 0
+    azure_timeout: float = 10
+    speech_speed: float = 0.95
+    tts_cache: bool = True
 
 
 class LoginBody(BaseModel):
@@ -139,9 +146,9 @@ def create_app(runtime) -> FastAPI:
 
     @app.get("/api/local-voice")
     async def get_local_voice():
-        from .local_settings import load, DEFAULTS, license_accepted
+        from .local_settings import load, DEFAULTS
         cfg = load()
-        return {**{key: cfg[key] for key in DEFAULTS}, "xtts_license_effective": license_accepted()}
+        return {**{key: cfg[key] for key in DEFAULTS if key != "azure_key"}, "azure_key": "********" if cfg["azure_key"] else ""}
 
     @app.put("/api/local-voice")
     async def put_local_voice(body: LocalVoiceBody):
@@ -150,8 +157,35 @@ def create_app(runtime) -> FastAPI:
             raise HTTPException(422, "Valid caller number required")
         if not body.business_name.strip() or len(body.business_name) > 100 or len(body.greeting_prompt) > 500:
             raise HTTPException(422, "Invalid greeting settings")
-        save(body.model_dump())
+        import re
+        if not re.fullmatch(r"[a-z0-9]+", body.azure_region) or not re.fullmatch(r"[A-Za-z0-9-]+", body.azure_voice) or not re.fullmatch(r"[A-Za-z0-9-]+", body.azure_language):
+            raise HTTPException(422, "Invalid Azure settings")
+        if not 0.7 <= body.speech_speed <= 1.3 or not -50 <= body.azure_pitch <= 50 or not 2 <= body.azure_timeout <= 60:
+            raise HTTPException(422, "Invalid speech parameters")
+        values = body.model_dump()
+        if values["azure_key"] == "********":
+            values.pop("azure_key")
+        save(values)
         return {"ok": True}
+
+    @app.get("/api/local-voice/test")
+    async def test_local_voice():
+        from .local_tts import synthesize
+        from fastapi.responses import Response
+        import io
+        import wave
+        try:
+            pcm = await synthesize("Guten Tag bei Heizöl Test. Wie kann ich Ihnen helfen?")
+        except Exception as exc:
+            log.warning("Azure speech test failed: %s", type(exc).__name__)
+            raise HTTPException(502, str(exc) if isinstance(exc, RuntimeError) else "Azure connection failed") from exc
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(24000)
+            wav.writeframes(pcm)
+        return Response(buf.getvalue(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/ambient/files")
     async def ambient_files():

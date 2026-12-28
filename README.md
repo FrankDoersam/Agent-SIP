@@ -291,3 +291,6 @@ MCP defaults to port 8766 for new configurations. Existing saved configurations 
 
 ### Current local voice engine (supersedes XTTS instructions above)
 Piper Thorsten High is bundled at build time. No XTTS license checkbox, PyTorch or first-call model download is needed. Cached speech uses a new engine-specific key. Existing XTTS files are not deleted automatically. Local mode and order intake remain unchanged.
+
+## Azure AI Speech (current local-agent TTS)
+Piper is replaced by Azure REST TTS. Vosk and order logic remain local. In Agent settings enter the Azure Speech key, region, voice ID, language, speed, pitch, timeout and cache preference. Save then test the voice. The key is masked in API responses and stored in /app/var/local-voice.json (mode 0600). Keep the volume private. Azure receives response text, potentially including personal data. Internet is required; no offline fallback. PCM output is fixed at 24 kHz mono 16-bit for RTP compatibility. Older Piper/XTTS instructions are superseded.

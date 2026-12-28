@@ -13,9 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends sox libsndfile1
 RUN pip install --no-cache-dir vosk==0.3.45 \
     && python -c "import urllib.request,zipfile; urllib.request.urlretrieve('https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip','/tmp/de.zip'); zipfile.ZipFile('/tmp/de.zip').extractall('/opt')" \
     && mv /opt/vosk-model-small-de-0.15 /opt/vosk-de && rm /tmp/de.zip
-RUN pip install --no-cache-dir piper-tts==1.3.0 num2words==0.5.14
-RUN mkdir -p /opt/piper && python -c "import urllib.request; base='https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx'; urllib.request.urlretrieve(base,'/opt/piper/voice.onnx'); urllib.request.urlretrieve(base+'.json','/opt/piper/voice.onnx.json')"
-ENV AGENT_TTS_ENGINE=piper
+RUN pip install --no-cache-dir num2words==0.5.14
+ENV AGENT_TTS_ENGINE=azure
 ENV AGENT_STATIC_GREETING=true
 ENV AGENT_VOICE_MODE=local
 
