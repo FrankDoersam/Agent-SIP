@@ -4,6 +4,7 @@ import audioop
 import base64
 import json
 import logging
+import os
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -46,6 +47,10 @@ class LiveVoice:
         self.initial_customer_lookup = None
         self.offered_windows = set()
         self.audio_input_bytes = 0
+        self.silence_bytes = 0
+        self.skipped_audio_bytes = 0
+        self.silence_threshold = max(0, int(os.getenv("VOICEPILOT_SILENCE_RMS", "0")))
+        self.silence_closed = False
         self.audio_output_bytes = 0
         self.lookup_cache = {}
         self.verified_response = None
@@ -63,6 +68,17 @@ class LiveVoice:
         while True:
             pcm = await self.queue.get()
             pcm, self.state = audioop.ratecv(pcm,2,1,24000,16000,self.state)
+            if self.silence_threshold and audioop.rms(pcm, 2) <= self.silence_threshold:
+                self.silence_bytes += len(pcm)
+                if self.silence_bytes > 32000:
+                    if not self.silence_closed:
+                        await self.send({"realtimeInput":{"audioStreamEnd":True}})
+                        self.silence_closed = True
+                    self.skipped_audio_bytes += len(pcm)
+                    continue
+            else:
+                self.silence_bytes = 0
+                self.silence_closed = False
             await self.send({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(pcm).decode()}}})
             self.audio_input_bytes += len(pcm)
 
@@ -159,7 +175,7 @@ class LiveVoice:
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
                 prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: maximal 2 kurze Sätze (außer Abschluss), eine Frage. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
-                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
+                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":{"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
                 opening = "Das Telefonat beginnt. Begrüße den Gesprächspartner jetzt."
@@ -195,6 +211,7 @@ class LiveVoice:
                     usage = msg.get("usageMetadata")
                     if isinstance(usage, dict):
                         self.session.usage.update({"model": model, "reported": True, **usage})
+                    self.session.usage["audio_skipped_seconds"] = round(self.skipped_audio_bytes/32000,2)
                     content = msg.get("serverContent",{})
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
@@ -219,7 +236,7 @@ class LiveVoice:
         except Exception as exc:
             log.error("Gemini Live failed: %s",type(exc).__name__)
         finally:
-            self.session.usage = {**getattr(self.session,"usage",{}), "audio_input_seconds":round(self.audio_input_bytes/32000,2), "audio_output_seconds":round(self.audio_output_bytes/48000,2)}
+            self.session.usage = {**getattr(self.session,"usage",{}), "audio_input_seconds":round(self.audio_input_bytes/32000,2), "audio_output_seconds":round(self.audio_output_bytes/48000,2), "audio_skipped_seconds":round(self.skipped_audio_bytes/32000,2)}
             if pump:
                 pump.cancel()
                 await asyncio.gather(pump,return_exceptions=True)
