@@ -263,6 +263,11 @@ class CallManager:
         session.outcome = outcome or session.outcome or "failed"
         self.history.append(session)
         self.active = None
+        try:
+            from .call_log import store
+            await asyncio.to_thread(store, session)
+        except Exception:
+            log.exception("Could not persist call log")
         await self.emit("call.ended", session)
 
     @staticmethod

@@ -208,6 +208,19 @@ def create_app(runtime) -> FastAPI:
         except RuntimeError as exc: raise HTTPException(409, str(exc)) from exc
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
 
+    @app.get("/api/call-logs")
+    async def call_logs():
+        from .call_log import entries
+        return {"calls": entries()}
+
+    @app.get("/api/call-logs/{ident}")
+    async def call_log(ident: str):
+        from .call_log import read
+        data = read(ident)
+        if data is None:
+            raise HTTPException(404, "Gespräch nicht gefunden")
+        return data
+
     @app.get("/api/transcript")
     async def transcript(): return {"messages": runtime.calls.transcript()}
 
