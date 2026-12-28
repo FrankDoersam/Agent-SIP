@@ -24,7 +24,7 @@ TOOLS += [
     {"name":"find_customer","description":"GP suchen; Treffer verifizieren.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
     {"name":"confirm_customer","description":"GP mit genanntem Namen und Rufnummer/PLZ prüfen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
     {"name":"create_customer","description":"Neukunden Sonstige nach erfolgloser Suche und Zustimmung anlegen.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
-    {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Exakter bestätigter delivery_window-Wert aus suggest_slots."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Bestätigter Wert aus delivery_windows."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
 ]
 
 def compact_lookup(result):
@@ -56,6 +56,7 @@ class LiveVoice:
         self.verified_response = None
         self.saved_response = None
         self.tool_counts = {}
+        self.read_cache = {}
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -69,7 +70,7 @@ class LiveVoice:
         while True:
             pcm = await self.queue.get()
             pcm, self.state = audioop.ratecv(pcm,2,1,24000,16000,self.state)
-            if self.silence_threshold and audioop.rms(pcm, 2) <= self.silence_threshold:
+            if pcm and audioop.rms(pcm, 2) <= self.silence_threshold:
                 self.silence_bytes += len(pcm)
                 if self.silence_bytes > 32000:
                     if not self.silence_closed:
@@ -91,14 +92,16 @@ class LiveVoice:
             if name == "get_price":
                 n = int(args["liters"])
                 if not 0<n<=100000: raise ValueError()
-                result = price(self.cfg,n)
+                result = {"total":price(self.cfg,n)["total"],"price_per_liter":price(self.cfg,n)["price_per_liter"]}
             elif name == "check_address":
-                result = {"address":await check_address(args["address"]),"house_number_verified":False}
+                key = ("address", args["address"].strip().casefold())
+                if key not in self.read_cache:
+                    self.read_cache[key] = {"address":await check_address(args["address"]),"house_number_verified":False}
+                result = self.read_cache[key]
             elif name == "suggest_slots":
-                result = slots(self.cfg,args.get("days"),args.get("earliest"))
-                for s in result["suggestions"]:
-                    s["delivery_window"] = f"{s['date']} {s['from']}-{s['to']}"
-                    self.offered_windows.add(s["delivery_window"])
+                windows = [f"{s['date']} {s['from']}-{s['to']}" for s in slots(self.cfg,args.get("days"),args.get("earliest"))["suggestions"]]
+                self.offered_windows.update(windows)
+                result = {"delivery_windows":windows,"binding":False}
             elif name == "find_customer":
                 phone = args.get("phone") or (self.session.number if not args.get("name") else None)
                 if not args.get("name") and (not args.get("phone") or args.get("phone") == self.session.number) and self.initial_customer_lookup is not None:
@@ -179,7 +182,9 @@ class LiveVoice:
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: maximal 2 kurze Sätze (außer Abschluss), eine Frage. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
+                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: Eine kurze Frage oder Antwort; Abschluss kompakt. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
+                self.session.usage["system_prompt_chars"] = len(prompt)
+                self.session.usage["tool_schema_chars"] = len(json.dumps(TOOLS, ensure_ascii=False, separators=(",",":")))
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":{"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
@@ -245,7 +250,7 @@ class LiveVoice:
             if pump:
                 pump.cancel()
                 await asyncio.gather(pump,return_exceptions=True)
-            if self.ua.manager.active is self.session and not self.session.ending:
+            if self.ua.manager.active is self.session:
                 await self.ua.manager.hangup(outcome=outcome)
 
     async def stop(self):
