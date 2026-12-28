@@ -136,9 +136,7 @@ def create_app(runtime) -> FastAPI:
         recent = active or (runtime.calls.history[-1] if runtime.calls.history else None)
         voice_status = getattr(runtime, "voice_status", None)
         voice = voice_status.public() if voice_status else {"configured": bool(runtime.config.voice.api_key), "connected": False, "last_error": None, "last_check": None}
-        rtp = getattr(runtime.sip, "rtp", None)
-        audio_quality = rtp.audio_quality() if callable(getattr(rtp, "audio_quality", None)) else None
-        return {"sip_registered": runtime.sip.registered if runtime.sip else False, "voice": voice, "audio_quality": audio_quality, "call_state": recent.state if recent else "idle", "active_call": active.public() if active else None, "last_call": recent.public() if recent else None, "agent": {"name": runtime.config.agent.name, "caller_id": runtime.config.agent.caller_id}, "logs": list(runtime.logs)[-80:]}
+        return {"sip_registered": runtime.sip.registered if runtime.sip else False, "voice": voice, "call_state": recent.state if recent else "idle", "active_call": active.public() if active else None, "last_call": recent.public() if recent else None, "agent": {"name": runtime.config.agent.name, "caller_id": runtime.config.agent.caller_id}, "logs": list(runtime.logs)[-80:]}
 
     @app.get("/api/config")
     async def get_config(): return runtime.config.to_dict()

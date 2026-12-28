@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .calls import SIPTransportNotReadyError
-from .realtime import pcm24_to_telephony
-from .audio_quality import SpeechProcessor, JitterBuffer, FRAME_BYTES
+from .realtime import pcm24_to_telephony, telephony_to_pcm24
 
 log = logging.getLogger(__name__)
 
@@ -75,13 +74,6 @@ class RTPProtocol(asyncio.DatagramProtocol):
         self.sender_task = None
         self._send_resample_state = None
         self._receive_resample_state = None
-        self._receive_remainder = b""
-        self._receive_frame_time = 0.0
-        self._receive_task = None
-        self._receive_session = None
-        self._receive_ssrc = None
-        self._dsp = SpeechProcessor()
-        self._jitter = JitterBuffer()
         self._send_remainder = b""
         self._last_queue_warning = float("-inf")
         self._ambient_pcm = self._load_ambient()
@@ -157,79 +149,10 @@ class RTPProtocol(asyncio.DatagramProtocol):
                 end -= padding
             if offset >= end:
                 return
-            payload = data[offset:end]
-            # Limit malformed/oversized G.711 payloads (120 ms maximum).
-            if len(payload) > 960:
-                return
-            session = self.ua.manager.active
-            seq = int.from_bytes(data[2:4], "big")
-            ssrc = int.from_bytes(data[8:12], "big")
-            if session.ending:
-                return
-            if session is not self._receive_session or ssrc != self._receive_ssrc:
-                if session is self._receive_session:
-                    self._dsp.reset()
-                if self._receive_task and not self._receive_task.done():
-                    self._receive_task.cancel()
-                self._receive_task = None
-                self._receive_session, self._receive_ssrc = session, ssrc
-                self._jitter.reset()
-                self._receive_remainder = b""
-                self._receive_resample_state = None
-            self._jitter.observe_arrival(asyncio.get_running_loop().time(), int.from_bytes(data[4:8], 'big'))
-            if self._jitter.push(seq, payload) and (
-                self._receive_task is None or self._receive_task.done()
-            ):
-                self._receive_task = asyncio.create_task(self._play_received(session))
-
-    async def _play_received(self, session):
-        loop = asyncio.get_running_loop()
-        playout_delay = self._jitter.target_delay()
-        deadline = loop.time() + playout_delay
-        silence = b"\xff" if self.ua.config.codec == "pcmu" else b"\xd5"
-        decode = pcmu_decode if self.ua.config.codec == "pcmu" else pcma_decode
-        try:
-            while self.ua.manager.active is session and self._receive_session is session:
-                await asyncio.sleep(max(0, deadline - loop.time()))
-                if self.ua.manager.active is not session or self._receive_session is not session:
-                    return
-                payload = self._jitter.pop(silence)
-                if payload is None or not session.realtime or session.ending:
-                    self._receive_remainder = b""
-                    self._receive_resample_state = None
-                    return
-                pcm = decode(payload)
-                if not self._receive_remainder:
-                    self._receive_frame_time = deadline - playout_delay
-                self._receive_remainder += pcm
-                processed = []
-                while len(self._receive_remainder) >= FRAME_BYTES:
-                    frame, self._receive_remainder = (
-                        self._receive_remainder[:FRAME_BYTES],
-                        self._receive_remainder[FRAME_BYTES:],
-                    )
-                    processed.append(self._dsp.process(frame, self._receive_frame_time))
-                    self._receive_frame_time += self.PACKET_INTERVAL
-                if processed:
-                    converted, self._receive_resample_state = audioop.ratecv(
-                        b"".join(processed), 2, 1, 8000, 24000, self._receive_resample_state
-                    )
-                    await session.realtime.send_audio(converted)
-                # G.711 uses one encoded byte per 8 kHz audio sample.
-                deadline += len(payload) / 8000
-                # Increase latency gradually under jitter; shrink only on a new burst.
-                increase = min(.005, max(0.0, self._jitter.target_delay() - playout_delay))
-                deadline += increase
-                playout_delay += increase
-                if deadline < loop.time() - self.PACKET_INTERVAL:
-                    deadline = loop.time() + len(payload) / 8000
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("RTP receive audio processing failed")
-
-    def audio_quality(self):
-        return {**self._dsp.status(), **self._jitter.status()}
+            pcm, self._receive_resample_state = telephony_to_pcm24(
+                data[offset:end], self.ua.config.codec, self._receive_resample_state, return_state=True
+            )
+            asyncio.create_task(self.ua.manager.active.realtime.send_audio(pcm))
     async def send_pcm24(self, pcm: bytes):
         if not pcm and not self.ambient_active:
             return
@@ -279,8 +202,6 @@ class RTPProtocol(asyncio.DatagramProtocol):
                 if self.transport and dialog and dialog.remote_rtp:
                     header = struct.pack("!BBHII", 0x80, 0 if self.ua.config.codec == "pcmu" else 8, self.seq, self.timestamp, self.ssrc)
                     self.transport.sendto(header + chunk, dialog.remote_rtp)
-                    decode = pcmu_decode if self.ua.config.codec == "pcmu" else pcma_decode
-                    self._dsp.reference(decode(chunk), loop.time())
                     self.seq, self.timestamp = (self.seq + 1) & 0xffff, (self.timestamp + len(chunk)) & 0xffffffff
                 if queued:
                     self.send_queue.task_done()
@@ -307,34 +228,13 @@ class RTPProtocol(asyncio.DatagramProtocol):
         return dropped
 
     async def drain(self, timeout: float = 5.0):
-        """Flush the final partial speech frame and wait for queued RTP audio."""
-        if self._send_remainder and self.sender_task and not self.sender_task.done():
-            silence = b"\xff" if self.ua.config.codec == "pcmu" else b"\xd5"
-            tail = self._send_remainder
-            self._send_remainder = b""
-            try:
-                await asyncio.wait_for(
-                    self.send_queue.put(tail.ljust(self.PACKET_SIZE, silence)), timeout
-                )
-            except TimeoutError:
-                log.warning("Timed out flushing final RTP speech frame")
+        """Wait for queued RTP audio to be sent, without delaying forever."""
         try:
             await asyncio.wait_for(self.send_queue.join(), timeout)
         except TimeoutError:
             log.warning("Timed out waiting for RTP send queue to drain")
 
     async def stop_sender(self):
-        # Both directions share a per-call audio state; never carry it to the next caller.
-        self._receive_session = None
-        self._receive_ssrc = None
-        if self._receive_task:
-            self._receive_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._receive_task
-            self._receive_task = None
-        self._jitter.reset()
-        self._dsp.reset()
-        self._receive_remainder = b""
         if self.sender_task:
             self.sender_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
