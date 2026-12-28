@@ -52,7 +52,7 @@ class LiveVoice:
         self.audio_input_bytes = 0
         self.silence_bytes = 0
         self.skipped_audio_bytes = 0
-        self.silence_threshold = max(0, int(os.getenv("VOICEPILOT_SILENCE_RMS", "0")))
+        self.silence_threshold = int(os.getenv("VOICEPILOT_SILENCE_RMS", "-1"))
         self.silence_closed = False
         self.audio_output_bytes = 0
         self.lookup_cache = {}
@@ -197,10 +197,10 @@ class LiveVoice:
                 model_id = model.removeprefix("models/").lower()
                 if model_id.startswith("gemini-2.5-flash") and ("live" in model_id or "native-audio" in model_id):
                     generation["thinkingConfig"] = {"thinkingBudget":0}
-                elif model_id.startswith("gemini-3.1-flash-live"):
+                elif model_id.startswith(("gemini-3.1-flash-live", "gemini-4-live")):
                     generation["thinkingConfig"] = {"thinkingLevel":"MINIMAL"}
                 self.session.usage["thinking_config"] = generation.get("thinkingConfig", {})
-                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":generation,"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
+                await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":generation,"realtimeInputConfig":{"automaticActivityDetection":{"disabled":False,"startOfSpeechSensitivity":"START_SENSITIVITY_LOW","endOfSpeechSensitivity":"END_SENSITIVITY_LOW","prefixPaddingMs":200,"silenceDurationMs":700}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
                 opening = "Begrüßen, dann warten."
@@ -239,6 +239,8 @@ class LiveVoice:
                         self.session.usage.update({"model": model, "reported": True, **usage})
                     self.session.usage["audio_skipped_seconds"] = round(self.skipped_audio_bytes/32000,2)
                     content = msg.get("serverContent",{})
+                    if content.get("interrupted"):
+                        self.session.usage["interruptions"] = self.session.usage.get("interruptions", 0) + 1
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
                         if audio.get("data"):
