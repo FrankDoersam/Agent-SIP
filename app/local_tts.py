@@ -1,8 +1,7 @@
-"""German speech formatting and low-memory on-demand XTTS v2 synthesis."""
+"""German speech formatting and low-memory Piper synthesis."""
 import asyncio
 import hashlib
 import logging
-import os
 from pathlib import Path
 from decimal import Decimal
 from num2words import num2words
@@ -24,32 +23,28 @@ def money(value):
     return " und ".join(parts) or "null Euro"
 
 async def synthesize(text, speed=0.95):
-    import sys
     import tempfile
+    import time
     speed = max(.7, min(1.3, float(speed)))
-    speaker = os.getenv("AGENT_XTTS_SPEAKER", "Ana Florence")
-    from .local_settings import license_accepted
-    if not license_accepted():
-        raise RuntimeError("XTTS license not accepted: open Agent settings and confirm license")
     cache = Path("/app/var/tts-cache")
-    key = hashlib.sha256(f"xtts-v2:{speaker}:{speed}:{text}".encode()).hexdigest()
+    key = hashlib.sha256(f"piper-thorsten-high-v1:{speed}:{text}".encode()).hexdigest()
     async with _lock:
         cache.mkdir(parents=True, exist_ok=True)
         target = cache / (key + ".pcm")
         if target.exists():
             return target.read_bytes()
+        started = time.monotonic()
+        log.info("Piper synthesis started")
         with tempfile.TemporaryDirectory() as tmp:
             wav = str(Path(tmp) / "speech.wav")
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "app.xtts_worker", wav, speaker, str(speed),
-                stdin=asyncio.subprocess.PIPE,
-                env={**os.environ, "OMP_NUM_THREADS":"2", "MKL_NUM_THREADS":"2",
-                     "OPENBLAS_NUM_THREADS":"1", "TTS_HOME":"/app/var/xtts",
-                     "COQUI_TOS_AGREED":"1"})
+                "piper", "--model", "/opt/piper/voice.onnx",
+                "--output_file", wav, "--length_scale", str(1/speed),
+                stdin=asyncio.subprocess.PIPE)
             try:
-                await asyncio.wait_for(proc.communicate(text.encode()), 900)
+                await asyncio.wait_for(proc.communicate((text+"\n").encode()), 90)
                 if proc.returncode:
-                    raise RuntimeError("XTTS synthesis failed")
+                    raise RuntimeError(f"Piper synthesis failed: {proc.returncode}")
             finally:
                 if proc.returncode is None:
                     proc.kill()
@@ -57,6 +52,7 @@ async def synthesize(text, speed=0.95):
             proc = await asyncio.create_subprocess_exec("sox", wav, "-t", "raw", "-r", "24000", "-c", "1", "-b", "16", "-e", "signed-integer", "-", stdout=asyncio.subprocess.PIPE)
             pcm, _ = await proc.communicate()
             if proc.returncode or not pcm:
-                raise RuntimeError("XTTS audio conversion failed")
+                raise RuntimeError("Piper audio conversion failed")
             target.write_bytes(pcm)
+            log.info("Piper synthesis completed in %.2fs", time.monotonic()-started)
             return pcm

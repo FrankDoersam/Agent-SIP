@@ -288,3 +288,6 @@ Local and static speech use XTTS v2 exclusively, CPU only, with no fallback. Rev
 Time-based German greeting for Heizöl Test, configured test prices (not live market quotes), quantity, acceptance, address, requested delivery date and final readback. Confirmed requests are saved as JSON in `/app/var/orders`; no binding order or delivery booking is sent. Vosk transcription may require correction, especially addresses. Keep the volume private.
 
 MCP defaults to port 8766 for new configurations. Existing saved configurations retain their port; change MCP port in Settings if needed. If binding MCP fails, SIP and the web UI continue without MCP.
+
+### Current local voice engine (supersedes XTTS instructions above)
+Piper Thorsten High is bundled at build time. No XTTS license checkbox, PyTorch or first-call model download is needed. Cached speech uses a new engine-specific key. Existing XTTS files are not deleted automatically. Local mode and order intake remain unchanged.
