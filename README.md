@@ -283,3 +283,6 @@ Local voice now defaults to Piper Thorsten Medium, synthesized in a short-lived 
 
 ### XTTS v2 only (supersedes earlier Piper/eSpeak instructions)
 Local and static speech use XTTS v2 exclusively, CPU only, with no fallback. Review the Coqui Public Model License at https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt before setting `AGENT_XTTS_LICENSE_ACCEPTED=1`. Commercial use requires appropriate rights. The model downloads on first uncached synthesis into `/app/var/xtts`; internet is required initially. Set `AGENT_XTTS_SPEAKER` to a supported built-in speaker (default Ana Florence). Persistent PCM cache is `/app/var/tts-cache`. Each uncached utterance loads the model in a subprocess, releasing RAM on exit, but peak RAM and latency can be substantial. OpenAI mode remains separate.
+
+### Local heating oil order intake
+Time-based German greeting for Heizöl Test, configured test prices (not live market quotes), quantity, acceptance, address, requested delivery date and final readback. Confirmed requests are saved as JSON in `/app/var/orders`; no binding order or delivery booking is sent. Vosk transcription may require correction, especially addresses. Keep the volume private.

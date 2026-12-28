@@ -9,6 +9,7 @@ from pathlib import Path
 from decimal import Decimal
 from vosk import Model, KaldiRecognizer
 from .local_tts import synthesize, money, number
+from .order_flow import OrderFlow, greeting
 
 log = logging.getLogger(__name__)
 _model = None
@@ -44,7 +45,7 @@ class LocalVoice:
         path = Path("/app/var/local-voice.json")
         if path.exists():
             self.cfg.update(json.loads(path.read_text()))
-        self.waiting = False
+        self.flow = OrderFlow(self.cfg)
 
     async def send_audio(self, pcm):
         if not self.speaking and not self.queue.full():
@@ -71,8 +72,8 @@ class LocalVoice:
                 _model = await asyncio.to_thread(Model, "/opt/vosk-de")
             rec = KaldiRecognizer(_model, 16000)
             await asyncio.sleep(.5)
-            await self.say(self.cfg["greeting"])
-            for _ in range(5):
+            await self.say(greeting())
+            for _ in range(15):
                 while True:
                     pcm = await asyncio.wait_for(self.queue.get(), 15)
                     pcm, self.state = audioop.ratecv(pcm, 2, 1, 24000, 16000, self.state)
@@ -82,7 +83,7 @@ class LocalVoice:
                             break
                 self.session.add_transcript("caller", t)
                 await self.ua.manager.emit("transcript.final", self.session)
-                response, self.waiting, end = answer(t, self.waiting, self.cfg)
+                response, end = self.flow.reply(t)
                 await self.say(response)
                 rec.Reset()
                 if end:
