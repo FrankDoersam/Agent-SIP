@@ -7,7 +7,7 @@ from .prompts.heizoel_fischer import DEFAULT_HEIZOEL_PROMPT
 from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
-DEFAULTS = {"filter_enabled": True, "allowed_number": "017684835031",
+DEFAULTS = {"filter_enabled": False, "allowed_number": "",
             "llm_key": "", "llm_model": "gemini-4-live", "live_voice": "Kore", "live_prompt": DEFAULT_HEIZOEL_PROMPT}
 
 DEFAULTS["allowed_numbers"] = []

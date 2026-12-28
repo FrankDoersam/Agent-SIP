@@ -60,7 +60,7 @@ def test_config_defaults():
     assert cfg.voice.voice == "marin"
     assert cfg.voice.speed == 1.0
     assert cfg.mcp.enabled is True
-    assert (cfg.mcp.host, cfg.mcp.port, cfg.mcp.auth_token) == ("127.0.0.1", 8765, "")
+    assert (cfg.mcp.host, cfg.mcp.port, cfg.mcp.auth_token) == ("127.0.0.1", 8766, "")
     assert (cfg.ambient.enabled, cfg.ambient.file, cfg.ambient.volume) == (False, "office.wav", 0.12)
     assert (cfg.web.enabled, cfg.web.username, cfg.web.password) == (True, "admin", "admin")
 
@@ -76,7 +76,9 @@ def test_config_roundtrip_and_mask(tmp_path, monkeypatch):
     assert loaded.agent.default_language == "hy"
     assert loaded.sip.server_host == "pbx.test"
     assert loaded.to_dict(True)["voice"]["api_key"] == "********"
-    assert loaded.mcp.host == "127.0.0.1" and loaded.mcp.port == 8765
+    assert loaded.mcp.host == "127.0.0.1" and loaded.mcp.port == 8766
+    assert len(loaded.mcp.auth_token) >= 32
+    assert ConfigStore(path).load().mcp.auth_token == loaded.mcp.auth_token
     assert loaded.ambient.file == "office.wav" and loaded.ambient.volume == 0.12
     assert json.loads(path.read_text())["sip"]["password"] == "secret"
     assert json.loads(path.read_text())["web"] == {"enabled": True, "username": "admin", "password": "admin"}

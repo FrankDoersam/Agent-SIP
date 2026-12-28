@@ -45,7 +45,8 @@ async def test_standard_mcp_stdio_round_trip():
                 listed = await session.list_tools()
                 assert [tool.name for tool in listed.tools] == [
                     "get_status", "make_call", "hangup_call", "say", "steer",
-                    "get_transcript", "save_message",
+                    "get_transcript", "save_message", "find_customer", "confirm_customer",
+                    "create_customer", "save_order_note",
                 ]
                 make_call_tool = next(tool for tool in listed.tools if tool.name == "make_call")
                 assert make_call_tool.inputSchema["required"] == ["number"]

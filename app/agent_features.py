@@ -41,6 +41,8 @@ def slots(c,days=None,earliest=None):
         if i == 0:
             # At least 30 minutes lead time; round up to a quarter-hour.
             future = now + timedelta(minutes=30)
+            if future.date() != d:
+                continue
             minutes = ((future.hour * 60 + future.minute + 14) // 15) * 15
             if minutes >= 24 * 60:
                 continue

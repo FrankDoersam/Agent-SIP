@@ -22,18 +22,19 @@ class SIP:
 
 class Runtime:
     def __init__(self):
-        self.config = AppConfig(); self.calls = CallManager(); self.sip = SIP(self.calls); self.calls.sip = self.sip
+        self.config = AppConfig(); self.config.mcp.auth_token = "t" * 48; self.calls = CallManager(); self.sip = SIP(self.calls); self.calls.sip = self.sip
 
 
 def invoke(client, name, arguments=None, headers=None):
-    return client.post("/call", json={"name": name, "arguments": arguments or {}}, headers=headers or {})
+    return client.post("/call", json={"name": name, "arguments": arguments or {}}, headers=headers or {"Authorization": "Bearer " + "t" * 48})
 
 
 def test_all_mcp_tools_share_call_manager():
     runtime = Runtime(); client = TestClient(create_mcp_app(runtime))
-    tools = client.get("/tools").json()["tools"]
+    tools = client.get("/tools", headers={"Authorization": "Bearer " + "t" * 48}).json()["tools"]
     assert [tool["name"] for tool in tools] == [
-        "get_status", "make_call", "hangup_call", "say", "steer", "get_transcript", "save_message"
+        "get_status", "make_call", "hangup_call", "say", "steer", "get_transcript", "save_message",
+        "find_customer", "confirm_customer", "create_customer", "save_order_note",
     ]
     make_call_schema = next(tool for tool in tools if tool["name"] == "make_call")["inputSchema"]
     assert "call_brief" in make_call_schema["properties"]
@@ -85,10 +86,10 @@ def test_save_message_tool(tmp_path):
 
 
 def test_mcp_bearer_auth():
-    runtime = Runtime(); runtime.config.mcp.auth_token = "secret"
+    runtime = Runtime(); runtime.config.mcp.auth_token = "t" * 48
     client = TestClient(create_mcp_app(runtime))
     assert client.get("/status").status_code == 401
-    headers = {"Authorization": "Bearer secret"}
+    headers = {"Authorization": "Bearer " + "t" * 48}
     assert client.get("/status", headers=headers).status_code == 200
     assert client.get("/tools", headers=headers).status_code == 200
     assert invoke(client, "get_status", headers=headers).status_code == 200
