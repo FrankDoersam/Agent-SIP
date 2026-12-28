@@ -14,11 +14,6 @@ services:
       SIP_USERNAME: ${SIP_USERNAME:-}
       SIP_PASSWORD: ${SIP_PASSWORD:-}
       SIP_ADVERTISE_HOST: ${SIP_ADVERTISE_HOST:-127.0.0.1}
-      VOICE_PROVIDER: ${VOICE_PROVIDER:-openai}
-      VOICE_API_KEY: ${VOICE_API_KEY:-}
-      VOICE_BASE_URL: ${VOICE_BASE_URL:-wss://api.openai.com/v1/realtime}
-      VOICE_MODEL: ${VOICE_MODEL:-gpt-realtime-2.1}
-      VOICE_VOICE: ${VOICE_VOICE:-marin}
       MCP_HOST: ${MCP_HOST:-0.0.0.0}
       MCP_PORT: ${MCP_PORT:-8766}
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}

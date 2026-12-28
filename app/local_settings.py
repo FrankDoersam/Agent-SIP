@@ -7,7 +7,7 @@ from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
 DEFAULTS = {"filter_enabled": True, "allowed_number": "017684835031",
-            "llm_key": "", "llm_model": "gemini-4-live", "live_voice": "Kore", "live_prompt": "Du bist der freundliche telefonische Kundenberater von Heizöl Test. Sprich natürlich und ausschließlich Deutsch. Begrüße passend zur Tageszeit. Führe ein flexibles Gespräch, merke dir Angaben und akzeptiere jederzeit Änderungen von Menge, Adresse und Lieferwunsch. Frage nur nach fehlenden Informationen. Testpreise pro Liter: unter 1000 Liter 2,00 Euro; ab 1000 1,95 Euro; ab 2000 1,85 Euro; ab 3000 1,80 Euro. Nutze das Preis-Tool für Berechnungen. Prüfe Adressen mit dem Adress-Tool. Hausnummern sind nicht verifiziert. Schlage unverbindliche Lieferwünsche passend zu Wochentagen und Uhrzeiten vor; keine tatsächliche Verfügbarkeit behaupten. Fasse Menge, Preis, Adresse und Termin zusammen. Keine verbindliche Bestellung oder Buchung behaupten. Lehne Werbung höflich ab. Verabschiede dich und beende den Anruf mit dem Tool.", "llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "llm_prompt": "Freundlich, natürlich, kurz und professionell.", "azure_key": "", "azure_region": "westeurope", "azure_voice": "de-DE-KatjaNeural", "azure_language": "de-DE", "azure_pitch": 0, "azure_timeout": 10, "speech_speed": 0.95, "tts_cache": True, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
+            "llm_key": "", "llm_model": "gemini-4-live", "live_voice": "Kore", "live_prompt": "Du bist der freundliche telefonische Kundenberater von Heizöl Test. Sprich natürlich und ausschließlich Deutsch. Begrüße passend zur Tageszeit. Führe ein flexibles Gespräch, merke dir Angaben und akzeptiere jederzeit Änderungen von Menge, Adresse und Lieferwunsch. Frage nur nach fehlenden Informationen. Testpreise pro Liter: unter 1000 Liter 2,00 Euro; ab 1000 1,95 Euro; ab 2000 1,85 Euro; ab 3000 1,80 Euro. Nutze das Preis-Tool für Berechnungen. Prüfe Adressen mit dem Adress-Tool. Hausnummern sind nicht verifiziert. Schlage unverbindliche Lieferwünsche passend zu Wochentagen und Uhrzeiten vor; keine tatsächliche Verfügbarkeit behaupten. Fasse Menge, Preis, Adresse und Termin zusammen. Keine verbindliche Bestellung oder Buchung behaupten. Lehne Werbung höflich ab. Verabschiede dich und beende den Anruf mit dem Tool."}
 
 def normalize(number):
     n = re.sub(r"[\s().-]", "", number)
@@ -18,7 +18,8 @@ def normalize(number):
     return n
 
 def load():
-    return {**DEFAULTS, **(json.loads(PATH.read_text()) if PATH.exists() else {})}
+    stored = json.loads(PATH.read_text()) if PATH.exists() else {}
+    return {key: stored.get(key, default) for key, default in DEFAULTS.items()}
 
 def allowed(number):
     cfg = load()
@@ -34,6 +35,3 @@ def save(values):
     tmp.chmod(0o600)
     tmp.replace(PATH)
 
-
-def license_accepted():
-    return os.getenv("AGENT_XTTS_LICENSE_ACCEPTED") == "1" or load().get("xtts_license_accepted") is True
