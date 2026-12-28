@@ -128,8 +128,29 @@ class RTPProtocol(asyncio.DatagramProtocol):
     def connection_made(self, transport): self.transport = transport
     def datagram_received(self, data, addr):
         if len(data) >= 12 and self.ua.manager.active and self.ua.manager.active.realtime:
+            # RTP headers may contain CSRCs, extensions and padding.
+            if data[0] >> 6 != 2:
+                return
+            expected_pt = 0 if self.ua.config.codec == "pcmu" else 8
+            if (data[1] & 0x7f) != expected_pt:
+                return
+            offset = 12 + 4 * (data[0] & 0x0f)
+            if offset > len(data):
+                return
+            if data[0] & 0x10:
+                if offset + 4 > len(data):
+                    return
+                offset += 4 + 4 * int.from_bytes(data[offset + 2:offset + 4], "big")
+            end = len(data)
+            if data[0] & 0x20:
+                padding = data[-1]
+                if not padding or padding > end - offset:
+                    return
+                end -= padding
+            if offset >= end:
+                return
             pcm, self._receive_resample_state = telephony_to_pcm24(
-                data[12:], self.ua.config.codec, self._receive_resample_state, return_state=True
+                data[offset:end], self.ua.config.codec, self._receive_resample_state, return_state=True
             )
             asyncio.create_task(self.ua.manager.active.realtime.send_audio(pcm))
     async def send_pcm24(self, pcm: bytes):
