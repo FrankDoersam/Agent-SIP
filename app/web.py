@@ -193,6 +193,10 @@ def create_app(runtime) -> FastAPI:
         cfg = load()
         return {**{key: cfg[key] for key in DEFAULTS if key != "llm_key"}, "llm_key": "********" if cfg["llm_key"] else ""}
 
+    @app.get("/api/local-voice/default-prompt")
+    async def get_default_prompt():
+        return {"live_prompt": DEFAULT_HEIZOEL_PROMPT, "style": DEFAULT_HEIZOEL_STYLE, "answer_length": "Kurz"}
+
     @app.put("/api/local-voice")
     async def put_local_voice(body: LocalVoiceBody):
         from .local_settings import save, normalize
