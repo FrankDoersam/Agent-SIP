@@ -102,3 +102,32 @@ def test_isolated_loss_preserves_attenuated_audio(silence, encode, decode):
     assert 1000 < level < 3000
     assert jitter.pop(silence) == frame
     assert jitter.pop(silence) == silence * 160
+
+
+def test_adaptive_jitter_target_is_bounded():
+    jitter = JitterBuffer()
+    for i in range(100):
+        jitter.observe_arrival(i * .02, i * 160)
+    assert jitter.target_delay() == .060
+    for i in range(100, 200):
+        jitter.observe_arrival(i * .02 + (i % 2) * .080, i * 160)
+    assert .060 < jitter.target_delay() <= .120
+    jitter.reset()
+    assert jitter.target_delay() == .060
+
+
+def test_echo_delay_estimator_rejects_silence_and_tracks_match():
+    import random
+    rng = random.Random(42)
+    processor = SpeechProcessor()
+    try:
+        frame = struct.pack("<160h", *(rng.randint(-6000, 6000) for _ in range(160)))
+        processor.references.append((1.0, frame))
+        for _ in range(30):
+            processor.estimate_delay(frame, 1.3)
+        assert .24 < processor.echo_delay < .27
+        previous = processor.echo_delay
+        processor.estimate_delay(bytes(320), 1.3)
+        assert processor.echo_delay == previous
+    finally:
+        processor.close()
