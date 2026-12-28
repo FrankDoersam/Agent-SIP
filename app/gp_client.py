@@ -6,6 +6,9 @@ never in the repository or the speech model's tool arguments.
 from __future__ import annotations
 
 import os
+import json
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,9 +25,38 @@ class GPUnavailable(RuntimeError):
     """The ERP bridge is not configured or could not complete its request."""
 
 
+GP_SETTINGS = Path("/app/var/gp-settings.json")
+
+
+def gp_settings():
+    stored = json.loads(GP_SETTINGS.read_text()) if GP_SETTINGS.exists() else {}
+    return {
+        "url": stored.get("url", os.environ.get("VOICEPILOT_GP_API_URL", "")).rstrip("/"),
+        "token": stored.get("token", os.environ.get("VOICEPILOT_GP_TOKEN", "")),
+    }
+
+
+def save_gp_settings(url, token):
+    from urllib.parse import urlsplit
+    url = url.strip().rstrip("/")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Gültige HTTP(S)-API-URL ohne Zugangsdaten erforderlich.")
+    if token == "********":
+        token = gp_settings()["token"]
+    if len(token) < 32 or any(c.isspace() for c in token):
+        raise ValueError("Integrationstoken muss mindestens 32 Zeichen ohne Leerzeichen enthalten.")
+    GP_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=GP_SETTINGS.parent, delete=False, encoding="utf-8") as f:
+        json.dump({"url": url, "token": token}, f)
+        tmp = Path(f.name)
+    tmp.chmod(0o600)
+    tmp.replace(GP_SETTINGS)
+
+
 async def gp_call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    url = os.environ.get("VOICEPILOT_GP_API_URL", "").rstrip("/")
-    token = os.environ.get("VOICEPILOT_GP_TOKEN", "")
+    settings = gp_settings()
+    url, token = settings["url"], settings["token"]
     if not url or len(token) < 32 or not url.startswith(("https://", "http://")):
         raise GPUnavailable("GP-Anbindung nicht konfiguriert: API-URL und Token in der Serverumgebung hinterlegen.")
     if tool not in PATHS:
@@ -55,5 +87,5 @@ async def gp_call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise GPUnavailable("Unerwartete GP-Antwort.")
         return payload
-    except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+    except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, ValueError) as exc:
         raise GPUnavailable("GP-Schnittstelle derzeit nicht erreichbar; nichts wurde bestätigt.") from exc

@@ -57,6 +57,11 @@ class LocalVoiceBody(BaseModel):
     holiday_dates: str = ""
     handoff_number: str = ""
 
+class GPSettingsBody(BaseModel):
+    url: str
+    token: str = "********"
+
+
 class LoginBody(BaseModel):
     username: str
     password: str
@@ -151,6 +156,34 @@ def create_app(runtime) -> FastAPI:
             return {"ok": True}
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/gp-settings")
+    async def get_gp_settings():
+        from .gp_client import gp_settings
+        cfg = gp_settings()
+        return {"url": cfg["url"], "token": "********" if cfg["token"] else "",
+                "configured": bool(cfg["url"] and len(cfg["token"]) >= 32)}
+
+    @app.put("/api/gp-settings")
+    async def put_gp_settings(body: GPSettingsBody):
+        from .gp_client import save_gp_settings
+        try:
+            save_gp_settings(body.url, body.token)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"ok": True}
+
+    @app.post("/api/gp-settings/test")
+    async def test_gp_settings():
+        from .gp_client import gp_call, GPUnavailable
+        try:
+            # Empty lookup deliberately triggers validation without reading customer data.
+            result = await gp_call("find_customer", {})
+            if result.get("status") != "validation_error":
+                return {"ok": False, "message": "Unerwartete Antwort der GP-Schnittstelle."}
+            return {"ok": True, "message": "GP-Schnittstelle erreichbar; Authentifizierung erfolgreich."}
+        except GPUnavailable as exc:
+            return {"ok": False, "message": str(exc)}
 
     @app.get("/api/local-voice")
     async def get_local_voice():
