@@ -48,6 +48,8 @@ class LiveVoice:
         self.audio_input_bytes = 0
         self.audio_output_bytes = 0
         self.lookup_cache = {}
+        self.verified_response = None
+        self.saved_response = None
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -55,14 +57,14 @@ class LiveVoice:
 
     async def send(self, data):
         async with self.lock:
-            await self.ws.send(json.dumps(data))
+            await self.ws.send(json.dumps(data, ensure_ascii=False, separators=(",",":")))
 
     async def pump(self):
         while True:
             pcm = await self.queue.get()
             pcm, self.state = audioop.ratecv(pcm,2,1,24000,16000,self.state)
-            self.audio_input_bytes += len(pcm)
             await self.send({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(pcm).decode()}}})
+            self.audio_input_bytes += len(pcm)
 
     async def tool(self, call):
         name, args = call.get("name"), call.get("args",{})
@@ -89,22 +91,28 @@ class LiveVoice:
                     result = self.lookup_cache[cache_key]
                 result = compact_lookup(result)
             elif name == "confirm_customer":
+                if self.customer_context and self.customer_context["customer_id"] == args["customer_id"]:
+                    return {"id":call.get("id"),"name":name,"response":self.verified_response}
                 result = await gp_call("confirm_customer", {"customer_id":args["customer_id"], "name":args["name"], "phone":self.session.number, "postal_code":args.get("postal_code")})
                 if result.get("status") == "verified":
                     self.customer_context = result
                     result = {"status":"verified", "addresses":[{k:a.get(k) for k in ("street","house_number","postal_code","city")} for a in result.get("addresses",[])], "phone":result.get("phone") if not self.session.number else None}
+                    self.verified_response = result
             elif name == "create_customer":
                 result = await gp_call("create_customer", args)
                 if result.get("status") == "verified":
                     self.customer_context = result
                     result = {"status":"verified", "addresses":[{k:a.get(k) for k in ("street","house_number","postal_code","city")} for a in result.get("addresses",[])], "phone":result.get("phone") if not self.session.number else None}
+                    self.verified_response = result
             elif name == "save_order_note":
-                if not self.customer_context:
+                if self.saved_response is not None:
+                    result = {"saved":False,"error":"Bestellwunsch bereits gespeichert; keine zweite Speicherung."}
+                elif not self.customer_context:
                     result = {"error":"Kunde noch nicht bestätigt; zuerst confirm_customer oder create_customer ausführen."}
                 elif args.get("confirmed_by_caller") is not True:
                     result = {"error":"Ausdrückliche Zustimmung des Kunden erforderlich."}
                 elif args.get("delivery_window") not in self.offered_windows:
-                    result = {"error":"suggest_slots nutzen und exakten delivery_window-Wert mit Datum und Uhrzeit bestätigen lassen."}
+                    result = {"error":"Zeitfenster aus suggest_slots bestätigen."}
                 else:
                     n = int(args["liters"])
                     quote = price(self.cfg, n)
@@ -123,6 +131,9 @@ class LiveVoice:
                         "notes":args.get("notes") or "",
                     }
                     result = await gp_call("save_order_note", payload)
+                    if result.get("saved") is True:
+                        self.saved_response = result
+                        result = {"saved":True}
             elif name == "end_call":
                 self.ending = True
                 self.end_deadline = asyncio.get_running_loop().time() + 8
@@ -147,7 +158,7 @@ class LiveVoice:
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: maximal 2 kurze Sätze (außer Abschluss), eine Frage. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
+                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: maximal 2 kurze Sätze (außer Abschluss), eine Frage. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
