@@ -19,6 +19,8 @@ def quantity(text):
     m = re.search(r"\b(\d[\d.]*)\s*(?:liter|$)", t)
     if m:
         return int(m.group(1).replace(".", ""))
+    if re.fullmatch(r"\d[\d.]*", t.strip()):
+        return int(t.strip().replace(".", ""))
     compact = re.sub(r"\s+", "", t)
     for n in range(100000, 0, -1000):
         if number(n) in compact:

@@ -47,6 +47,10 @@ class LocalVoiceBody(BaseModel):
     azure_timeout: float = 10
     speech_speed: float = 0.95
     tts_cache: bool = True
+    llm_key: str = "********"
+    llm_model: str = "gemini-3.5-flash-lite"
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    llm_prompt: str = "Freundlich, natürlich, kurz und professionell."
 
 
 class LoginBody(BaseModel):
@@ -148,7 +152,7 @@ def create_app(runtime) -> FastAPI:
     async def get_local_voice():
         from .local_settings import load, DEFAULTS
         cfg = load()
-        return {**{key: cfg[key] for key in DEFAULTS if key != "azure_key"}, "azure_key": "********" if cfg["azure_key"] else ""}
+        return {**{key: cfg[key] for key in DEFAULTS if key not in ("azure_key", "llm_key")}, "azure_key": "********" if cfg["azure_key"] else "", "llm_key": "********" if cfg["llm_key"] else ""}
 
     @app.put("/api/local-voice")
     async def put_local_voice(body: LocalVoiceBody):
@@ -165,6 +169,10 @@ def create_app(runtime) -> FastAPI:
         values = body.model_dump()
         if values["azure_key"] == "********":
             values.pop("azure_key")
+        if values["llm_key"] == "********":
+            values.pop("llm_key")
+        if body.llm_base_url.rstrip("/") != "https://generativelanguage.googleapis.com/v1beta/openai":
+            raise HTTPException(422, "Only the official Gemini endpoint is supported")
         save(values)
         return {"ok": True}
 

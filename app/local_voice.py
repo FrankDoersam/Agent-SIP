@@ -10,6 +10,7 @@ from decimal import Decimal
 from .azure_stt import recognize
 from .local_tts import synthesize, money, number
 from .order_flow import OrderFlow, greeting
+from .gemini_dialog import GeminiDialog
 
 log = logging.getLogger(__name__)
 _model = None
@@ -47,7 +48,7 @@ class LocalVoice:
             self.cfg.update(json.loads(path.read_text()))
         from .local_settings import load
         self.cfg.update(load())
-        self.flow = OrderFlow(self.cfg)
+        self.flow = GeminiDialog(self.cfg, OrderFlow(self.cfg))
 
     async def send_audio(self, pcm):
         if not self.speaking and not self.queue.full():

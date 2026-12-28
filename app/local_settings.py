@@ -7,7 +7,7 @@ from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
 DEFAULTS = {"filter_enabled": True, "allowed_number": "017684835031",
-            "azure_key": "", "azure_region": "westeurope", "azure_voice": "de-DE-KatjaNeural", "azure_language": "de-DE", "azure_pitch": 0, "azure_timeout": 10, "speech_speed": 0.95, "tts_cache": True, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
+            "llm_key": "", "llm_model": "gemini-3.5-flash-lite", "llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "llm_prompt": "Freundlich, natürlich, kurz und professionell.", "azure_key": "", "azure_region": "westeurope", "azure_voice": "de-DE-KatjaNeural", "azure_language": "de-DE", "azure_pitch": 0, "azure_timeout": 10, "speech_speed": 0.95, "tts_cache": True, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
 
 def normalize(number):
     n = re.sub(r"[\s().-]", "", number)
