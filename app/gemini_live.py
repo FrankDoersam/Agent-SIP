@@ -13,7 +13,6 @@ from .local_settings import load
 from .address import check_address
 from .agent_features import price, slots, prompt as business_prompt
 from .gp_client import gp_call, GPUnavailable
-from .prompts.heizoel_fischer import GP_TOOL_POLICY
 
 log = logging.getLogger(__name__)
 TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER"}},"required":["liters"]}},{"name":"check_address","description":"Straße, PLZ und Ort prüfen, keine Hausnummernprüfung","parameters":{"type":"OBJECT","properties":{"address":{"type":"STRING"}},"required":["address"]}},{"name":"end_call","description":"Nach gesprochener Verabschiedung Anruf beenden","parameters":{"type":"OBJECT","properties":{}}}]
@@ -21,11 +20,15 @@ TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen"
 TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}}]
 
 TOOLS += [
-    {"name":"find_customer","description":"Geschäftspartner anhand der vom Telefon übermittelten Rufnummer oder eines vom Anrufer genannten Namens suchen. Eine Zuordnung muss anschließend mit confirm_customer geprüft werden; bei Mehrfachtreffern nie raten.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
-    {"name":"confirm_customer","description":"Einen gefundenen GP eindeutig mit ausgesprochenem Namen plus gespeicherter Rufnummer oder Postleitzahl prüfen. Erst nach Erfolg gespeicherte Anschrift nutzen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
-    {"name":"create_customer","description":"Nach ausdrücklicher Zustimmung einen neuen GP in inertia_dev anlegen (Rolle Sonstige). Nur nach erfolgloser Suche; vollständiger Name oder Firma, Telefonnummer, Straße, Hausnummer, PLZ und Ort erforderlich.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
-    {"name":"save_order_note","description":"Nach eindeutiger mündlicher Bestätigung den unverbindlichen Heizöl-Bestellwunsch zum verifizierten Geschäftspartner in dessen Notizen speichern. Gesamtpreis wird SERVERSEITIG mit get_price berechnet; keine Lieferzusage. Nur nach saved=true Erfolg bestätigen.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Exakter bestätigter delivery_window-Wert aus suggest_slots."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+    {"name":"find_customer","description":"GP suchen; Treffer verifizieren.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
+    {"name":"confirm_customer","description":"GP mit genanntem Namen und Rufnummer/PLZ prüfen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
+    {"name":"create_customer","description":"Neukunden Sonstige nach erfolgloser Suche und Zustimmung anlegen.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Exakter bestätigter delivery_window-Wert aus suggest_slots."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
 ]
+
+def compact_lookup(result):
+    return {"status":result.get("status"), "customers":[{k:c[k] for k in ("customer_id","name") if k in c and (k != "name" or result.get("status") == "ambiguous")} for c in result.get("customers",[])]}
+
 
 class LiveVoice:
     def __init__(self, ua, session):
@@ -42,6 +45,9 @@ class LiveVoice:
         self.customer_context = None
         self.initial_customer_lookup = None
         self.offered_windows = set()
+        self.audio_input_bytes = 0
+        self.audio_output_bytes = 0
+        self.lookup_cache = {}
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -55,6 +61,7 @@ class LiveVoice:
         while True:
             pcm = await self.queue.get()
             pcm, self.state = audioop.ratecv(pcm,2,1,24000,16000,self.state)
+            self.audio_input_bytes += len(pcm)
             await self.send({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(pcm).decode()}}})
 
     async def tool(self, call):
@@ -73,20 +80,24 @@ class LiveVoice:
                     self.offered_windows.add(s["delivery_window"])
             elif name == "find_customer":
                 phone = args.get("phone") or (self.session.number if not args.get("name") else None)
-                if not args.get("phone") and not args.get("name") and self.initial_customer_lookup is not None:
+                if not args.get("name") and (not args.get("phone") or args.get("phone") == self.session.number) and self.initial_customer_lookup is not None:
                     result = self.initial_customer_lookup
                 else:
-                    result = await gp_call("find_customer", {"phone":phone, "name":args.get("name")})
+                    cache_key = (phone, args.get("name"))
+                    if cache_key not in self.lookup_cache:
+                        self.lookup_cache[cache_key] = await gp_call("find_customer", {"phone":phone, "name":args.get("name")})
+                    result = self.lookup_cache[cache_key]
+                result = compact_lookup(result)
             elif name == "confirm_customer":
                 result = await gp_call("confirm_customer", {"customer_id":args["customer_id"], "name":args["name"], "phone":self.session.number, "postal_code":args.get("postal_code")})
                 if result.get("status") == "verified":
                     self.customer_context = result
-                    result = {k:v for k,v in result.items() if k != "verification_token"}
+                    result = {"status":"verified", "addresses":[{k:a.get(k) for k in ("street","house_number","postal_code","city")} for a in result.get("addresses",[])], "phone":result.get("phone") if not self.session.number else None}
             elif name == "create_customer":
                 result = await gp_call("create_customer", args)
                 if result.get("status") == "verified":
                     self.customer_context = result
-                    result = {k:v for k,v in result.items() if k != "verification_token"}
+                    result = {"status":"verified", "addresses":[{k:a.get(k) for k in ("street","house_number","postal_code","city")} for a in result.get("addresses",[])], "phone":result.get("phone") if not self.session.number else None}
             elif name == "save_order_note":
                 if not self.customer_context:
                     result = {"error":"Kunde noch nicht bestätigt; zuerst confirm_customer oder create_customer ausführen."}
@@ -136,7 +147,7 @@ class LiveVoice:
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\n"+GP_TOOL_POLICY+"\nNach Begrüßung warten. Bei Bestellung zuerst fehlende Menge erfragen. Bei eindeutigem Rufnummerntreffer nur Namen zur Verifizierung erfragen, keine PLZ. Nach Verifizierung mehrere Anschriften mit Straße und Ort zur Auswahl nennen, sofern keine eindeutige Lieferanschrift genannt wurde. Abweichende Ortsangaben niemals überschreiben, gezielt klären. Vor Speicherung suggest_slots nutzen und Datum samt Uhrzeit bestätigen lassen. Nach Abschied sofort end_call."
+                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: maximal 2 kurze Sätze (außer Abschluss), eine Frage. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
@@ -150,7 +161,7 @@ class LiveVoice:
                         except (GPUnavailable, asyncio.TimeoutError):
                             log.warning("Initial GP lookup unavailable")
                     if self.initial_customer_lookup is not None:
-                        opening += "\nInterner GP-Suchstatus (nicht vorlesen): " + json.dumps(self.initial_customer_lookup, ensure_ascii=False) + "\nBei eindeutigem Treffer den Namen vom Anrufer bestätigen lassen, nicht die bereits bekannte Rufnummer erneut erfragen. Erst nach confirm_customer Kundendaten verwenden."
+                        opening += "\nInterner GP-Suchstatus (nicht vorlesen): " + json.dumps(compact_lookup(self.initial_customer_lookup), ensure_ascii=False, separators=(",",":"))
                     else:
                         opening += "\nGP-Suche noch nicht erfolgreich durchgeführt. Bei Bestellwunsch zuerst find_customer ohne Argumente aufrufen; bei unbekannter Nummer nach Namen suchen."
                 if self.session.direction == "outbound" and self.session.prompt:
@@ -172,12 +183,14 @@ class LiveVoice:
                     msg = json.loads(raw)
                     usage = msg.get("usageMetadata")
                     if isinstance(usage, dict):
-                        self.session.usage = {"model": model, "reported": True, **usage}
+                        self.session.usage.update({"model": model, "reported": True, **usage})
                     content = msg.get("serverContent",{})
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
                         if audio.get("data"):
-                            await self.ua.rtp.send_pcm24(base64.b64decode(audio["data"]))
+                            pcm = base64.b64decode(audio["data"])
+                            self.audio_output_bytes += len(pcm)
+                            await self.ua.rtp.send_pcm24(pcm)
                     for field, role in (("inputTranscription","caller"),("outputTranscription","agent")):
                         t = content.get(field,{}).get("text")
                         if t:
@@ -195,6 +208,7 @@ class LiveVoice:
         except Exception as exc:
             log.error("Gemini Live failed: %s",type(exc).__name__)
         finally:
+            self.session.usage = {**getattr(self.session,"usage",{}), "audio_input_seconds":round(self.audio_input_bytes/32000,2), "audio_output_seconds":round(self.audio_output_bytes/48000,2)}
             if pump:
                 pump.cancel()
                 await asyncio.gather(pump,return_exceptions=True)
