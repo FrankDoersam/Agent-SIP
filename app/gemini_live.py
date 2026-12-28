@@ -40,6 +40,7 @@ class LiveVoice:
         self.end_deadline = None
         self.ready = asyncio.Event()
         self.customer_context = None
+        self.initial_customer_lookup = None
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -68,7 +69,10 @@ class LiveVoice:
                 result = slots(self.cfg,args.get("days"),args.get("earliest"))
             elif name == "find_customer":
                 phone = args.get("phone") or (self.session.number if not args.get("name") else None)
-                result = await gp_call("find_customer", {"phone":phone, "name":args.get("name")})
+                if not args.get("phone") and not args.get("name") and self.initial_customer_lookup is not None:
+                    result = self.initial_customer_lookup
+                else:
+                    result = await gp_call("find_customer", {"phone":phone, "name":args.get("name")})
             elif name == "confirm_customer":
                 result = await gp_call("confirm_customer", {"customer_id":args["customer_id"], "name":args["name"], "phone":self.session.number, "postal_code":args.get("postal_code")})
                 if result.get("status") == "verified":
@@ -130,6 +134,18 @@ class LiveVoice:
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
                 opening = "Das Telefonat beginnt. Begrüße den Gesprächspartner jetzt."
+                if self.session.direction == "inbound":
+                    number = str(self.session.number or "")
+                    if sum(c.isdigit() for c in number) >= 6:
+                        try:
+                            self.initial_customer_lookup = await asyncio.wait_for(
+                                gp_call("find_customer", {"phone": number}), timeout=3)
+                        except (GPUnavailable, asyncio.TimeoutError):
+                            log.warning("Initial GP lookup unavailable")
+                    if self.initial_customer_lookup is not None:
+                        opening += "\nInterner GP-Suchstatus (nicht vorlesen): " + json.dumps(self.initial_customer_lookup, ensure_ascii=False) + "\nBei eindeutigem Treffer den Namen vom Anrufer bestätigen lassen, nicht die bereits bekannte Rufnummer erneut erfragen. Erst nach confirm_customer Kundendaten verwenden."
+                    else:
+                        opening += "\nGP-Suche noch nicht erfolgreich durchgeführt. Bei Bestellwunsch zuerst find_customer ohne Argumente aufrufen; bei unbekannter Nummer nach Namen suchen."
                 if self.session.direction == "outbound" and self.session.prompt:
                     opening += "\nGesprächskontext und Auftrag (nicht wörtlich vorlesen):\n" + self.session.prompt
                 await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":opening}]}],"turnComplete":True}})
