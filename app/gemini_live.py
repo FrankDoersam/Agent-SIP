@@ -55,6 +55,7 @@ class LiveVoice:
         self.lookup_cache = {}
         self.verified_response = None
         self.saved_response = None
+        self.tool_counts = {}
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -84,6 +85,8 @@ class LiveVoice:
 
     async def tool(self, call):
         name, args = call.get("name"), call.get("args",{})
+        self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+        self.session.usage = {**getattr(self.session, "usage", {}), "tool_counts": dict(self.tool_counts)}
         try:
             if name == "get_price":
                 n = int(args["liters"])
@@ -122,7 +125,7 @@ class LiveVoice:
                     self.verified_response = result
             elif name == "save_order_note":
                 if self.saved_response is not None:
-                    result = {"saved":False,"error":"Bestellwunsch bereits gespeichert; keine zweite Speicherung."}
+                    result = {"saved":True,"duplicate":True,"message":"Bereits gespeichert; Änderungen nicht übernommen."}
                 elif not self.customer_context:
                     result = {"error":"Kunde noch nicht bestätigt; zuerst confirm_customer oder create_customer ausführen."}
                 elif args.get("confirmed_by_caller") is not True:
@@ -150,7 +153,9 @@ class LiveVoice:
                     if result.get("saved") is True:
                         self.saved_response = result
                         result = {"saved":True}
+                        self.session.usage["order_saved"] = True
             elif name == "end_call":
+                self.session.usage["end_call_requested"] = True
                 self.ending = True
                 self.end_deadline = asyncio.get_running_loop().time() + 8
                 result = {"ok":True}
