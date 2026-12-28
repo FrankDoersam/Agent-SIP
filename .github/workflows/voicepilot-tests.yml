@@ -1,9 +1,13 @@
-name: VoicePilot GP and MCP tests
+name: VoicePilot GP, audio and MCP tests
 on:
   push:
     branches: [main]
     paths:
       - 'app/gp_client.py'
+      - 'app/audio_quality.py'
+      - 'app/sip.py'
+      - 'tests/test_audio_quality.py'
+      - 'Dockerfile'
       - 'app/gemini_live.py'
       - 'app/agent_features.py'
       - 'app/prompts/**'
@@ -24,6 +28,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libspeexdsp1
       - run: pip install -r requirements.txt
       - run: python -m compileall -q app
-      - run: python -m pytest -q tests/test_gp_integration.py tests/test_mcp.py tests/test_config.py
+      - run: python -m pytest -q tests/test_gp_integration.py tests/test_audio_quality.py tests/test_mcp.py tests/test_config.py

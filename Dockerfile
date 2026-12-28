@@ -2,6 +2,10 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Native AEC, AGC and noise suppression at the G.711 sample rate.
+RUN apt-get update && apt-get install -y --no-install-recommends libspeexdsp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy package metadata separately to make dependency-layer changes explicit.
 COPY pyproject.toml README.md ./
 COPY app/ ./app/
