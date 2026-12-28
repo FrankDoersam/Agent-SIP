@@ -144,6 +144,7 @@ class JitterBuffer:
         if self.expected is None:
             self.expected = seq
             self.started = False
+            self.missing = 0
         delta = self.distance(seq, self.expected)
         if delta < 0:
             if not self.started and delta >= -self.MAX_PACKETS:
@@ -177,6 +178,7 @@ class JitterBuffer:
             if not self.packets and self.missing >= self.MAX_MISSING:
                 self.expected = None
                 self.started = False
+                self.missing = 0
                 return None
             if self.packets and self.missing >= self.MAX_MISSING:
                 # A long gap should not accumulate hundreds of milliseconds of silence.
