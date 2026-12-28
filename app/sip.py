@@ -546,9 +546,23 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         await self.manager.answered(session)
 
     def _static_mode(self):
-        return os.getenv("AGENT_STATIC_GREETING", "").lower() in {"1", "true", "yes"}
+        return self._local_mode() or os.getenv("AGENT_STATIC_GREETING", "").lower() in {"1", "true", "yes"}
+
+    def _local_mode(self):
+        return os.getenv("AGENT_VOICE_MODE", "").lower() == "local"
 
     async def _static_greeting(self, session):
+        if self._local_mode():
+            from .local_voice import LocalVoice
+            try:
+                session.realtime = LocalVoice(self, session)
+                session.realtime.task = asyncio.current_task()
+                await session.realtime.run()
+            except Exception:
+                log.exception("Local voice startup failed")
+                if self.manager.active is session and not session.ending:
+                    await self.manager.hangup(outcome="failed")
+            return
         try:
             await asyncio.sleep(0.5)
             if self.manager.active is not session or session.ending:

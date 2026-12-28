@@ -275,3 +275,6 @@ No license file is currently included in this repository; all rights remain with
 ### Offline greeting test mode
 
 The Docker image defaults to `AGENT_STATIC_GREETING=true`: incoming and answered outgoing calls play a locally generated German WAV greeting and hang up, without OpenAI. Set `AGENT_STATIC_GREETING=false` to restore the realtime voice mode. Outgoing SIP From uses the registered SIP username rather than the agent display caller ID.
+
+### Local German oil assistant
+Default Docker mode `AGENT_VOICE_MODE=local` uses Vosk small German speech recognition, eSpeak and deterministic rules, not a generative LLM. No API key. Configure optional `/app/var/local-voice.json` with `greeting`, `decline`, and `prices` (four decimal strings for <1000, <2000, <3000, >=3000 liters). Prices are illustrative nonbinding EUR/liter. Set `AGENT_VOICE_MODE=static` for fixed greeting or `AGENT_VOICE_MODE=openai` and `AGENT_STATIC_GREETING=false` for OpenAI. Persist /app/var. This first version does not take binding orders or collect callback details.
