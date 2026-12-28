@@ -24,7 +24,7 @@ TOOLS += [
     {"name":"find_customer","description":"Geschäftspartner anhand der vom Telefon übermittelten Rufnummer oder eines vom Anrufer genannten Namens suchen. Eine Zuordnung muss anschließend mit confirm_customer geprüft werden; bei Mehrfachtreffern nie raten.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
     {"name":"confirm_customer","description":"Einen gefundenen GP eindeutig mit ausgesprochenem Namen plus gespeicherter Rufnummer oder Postleitzahl prüfen. Erst nach Erfolg gespeicherte Anschrift nutzen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
     {"name":"create_customer","description":"Nach ausdrücklicher Zustimmung einen neuen GP in inertia_dev anlegen (Rolle Sonstige). Nur nach erfolgloser Suche; vollständiger Name oder Firma, Telefonnummer, Straße, Hausnummer, PLZ und Ort erforderlich.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
-    {"name":"save_order_note","description":"Nach eindeutiger mündlicher Bestätigung den unverbindlichen Heizöl-Bestellwunsch zum verifizierten Geschäftspartner in dessen Notizen speichern. Gesamtpreis wird SERVERSEITIG mit get_price berechnet; keine Lieferzusage. Nur nach saved=true Erfolg bestätigen.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Vom Kunden bestätigter Wunschtermin/Zeitraum (keine garantierte Verfügbarkeit)."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Nach eindeutiger mündlicher Bestätigung den unverbindlichen Heizöl-Bestellwunsch zum verifizierten Geschäftspartner in dessen Notizen speichern. Gesamtpreis wird SERVERSEITIG mit get_price berechnet; keine Lieferzusage. Nur nach saved=true Erfolg bestätigen.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Exakter bestätigter delivery_window-Wert aus suggest_slots."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
 ]
 
 class LiveVoice:
@@ -41,6 +41,7 @@ class LiveVoice:
         self.ready = asyncio.Event()
         self.customer_context = None
         self.initial_customer_lookup = None
+        self.offered_windows = set()
 
     async def send_audio(self, pcm):
         if not self.queue.full():
@@ -67,6 +68,9 @@ class LiveVoice:
                 result = {"address":await check_address(args["address"]),"house_number_verified":False}
             elif name == "suggest_slots":
                 result = slots(self.cfg,args.get("days"),args.get("earliest"))
+                for s in result["suggestions"]:
+                    s["delivery_window"] = f"{s['date']} {s['from']}-{s['to']}"
+                    self.offered_windows.add(s["delivery_window"])
             elif name == "find_customer":
                 phone = args.get("phone") or (self.session.number if not args.get("name") else None)
                 if not args.get("phone") and not args.get("name") and self.initial_customer_lookup is not None:
@@ -88,6 +92,8 @@ class LiveVoice:
                     result = {"error":"Kunde noch nicht bestätigt; zuerst confirm_customer oder create_customer ausführen."}
                 elif args.get("confirmed_by_caller") is not True:
                     result = {"error":"Ausdrückliche Zustimmung des Kunden erforderlich."}
+                elif args.get("delivery_window") not in self.offered_windows:
+                    result = {"error":"suggest_slots nutzen und exakten delivery_window-Wert mit Datum und Uhrzeit bestätigen lassen."}
                 else:
                     n = int(args["liters"])
                     quote = price(self.cfg, n)
@@ -127,9 +133,10 @@ class LiveVoice:
             if not key: raise ValueError("Google API key missing")
             model = self.cfg.get("llm_model","gemini-4-live")
             if "flash-lite" in model: model = "gemini-4-live"
+            self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\n"+GP_TOOL_POLICY+"\nNach der Verabschiedung immer sofort end_call aufrufen. Warte nicht auf eine weitere Antwort."
+                prompt = self.cfg["live_prompt"]+"\nAktuelle Ortszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\n"+GP_TOOL_POLICY+"\nNach Begrüßung warten. Bei Bestellung zuerst fehlende Menge erfragen. Bei eindeutigem Rufnummerntreffer nur Namen zur Verifizierung erfragen, keine PLZ. Nach Verifizierung mehrere Anschriften mit Straße und Ort zur Auswahl nennen, sofern keine eindeutige Lieferanschrift genannt wurde. Abweichende Ortsangaben niemals überschreiben, gezielt klären. Vor Speicherung suggest_slots nutzen und Datum samt Uhrzeit bestätigen lassen. Nach Abschied sofort end_call."
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
@@ -163,6 +170,9 @@ class LiveVoice:
                             break
                         raise
                     msg = json.loads(raw)
+                    usage = msg.get("usageMetadata")
+                    if isinstance(usage, dict):
+                        self.session.usage = {"model": model, "reported": True, **usage}
                     content = msg.get("serverContent",{})
                     for part in content.get("modelTurn",{}).get("parts",[]):
                         audio = part.get("inlineData",{})
