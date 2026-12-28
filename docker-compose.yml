@@ -1,6 +1,6 @@
 services:
   agent-sip:
-    image: ghcr.io/ai-redcode/agent-sip:latest
+    image: ghcr.io/frankdoersam/agent-sip:latest
     network_mode: host
     volumes:
       - ./var:/app/var
