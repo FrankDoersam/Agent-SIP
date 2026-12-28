@@ -19,7 +19,7 @@ services:
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       AGENT_VOICE_MODE: ${AGENT_VOICE_MODE:-local}
       # Optional silence gate; 0 disables it. Test quiet callers before enabling.
-      VOICEPILOT_SILENCE_RMS: ${VOICEPILOT_SILENCE_RMS:-0}
+      VOICEPILOT_SILENCE_RMS: ${VOICEPILOT_SILENCE_RMS:--1}
       # Target Laravel inertia_dev integration; supply the same secret on its server.
       VOICEPILOT_GP_API_URL: ${VOICEPILOT_GP_API_URL:-}
       VOICEPILOT_GP_TOKEN: ${VOICEPILOT_GP_TOKEN:-}
