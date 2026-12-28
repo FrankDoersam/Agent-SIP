@@ -10,7 +10,7 @@ ROOT = Path("/app/var/call-logs")
 def store(session):
     ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
     ident=hashlib.sha256(session.call_id.encode()).hexdigest()
-    data={**session.public(),"id":ident,"messages":[vars(m) for m in session.transcript]}
+    data={**session.public(),"id":ident,"usage":getattr(session,"usage",{}),"messages":[vars(m) for m in session.transcript]}
     with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=ROOT,delete=False) as f:
         os.fchmod(f.fileno(),0o600)
         json.dump(data,f,ensure_ascii=False)
