@@ -7,6 +7,10 @@ services:
     environment:
       # Set these in the shell or in a Compose .env file; see .env.docker.example.
       SIP_SERVER_HOST: ${SIP_SERVER_HOST:-127.0.0.1}
+      SIP_TRANSPORT: ${SIP_TRANSPORT:-udp}
+      SIP_SERVER_PORT: ${SIP_SERVER_PORT:-5060}
+      SIP_AUTH_USERNAME: ${SIP_AUTH_USERNAME:-}
+      SIP_CODEC: ${SIP_CODEC:-pcmu}
       SIP_USERNAME: ${SIP_USERNAME:-}
       SIP_PASSWORD: ${SIP_PASSWORD:-}
       SIP_ADVERTISE_HOST: ${SIP_ADVERTISE_HOST:-127.0.0.1}

@@ -4,7 +4,7 @@
 
 Bring an AI agent to an ordinary phone extension. Agent-SIP registers with your PBX, sends and receives G.711 audio over RTP, and gives you a web dashboard, automation webhooks, and MCP tools for controlling calls from an assistant.
 
-OpenAI's official Realtime SIP integration is designed around Twilio's cloud telephony, but Agent-SIP works with any local SIP server—including Asterisk, FreePBX, 3CX, Kamailio, or a carrier trunk. It speaks SIP directly using UDP signaling and RTP audio, so it doesn't rely on a cloud telephony provider. In our own setup, it runs as extension 500 on a FreePBX box.
+OpenAI's official Realtime SIP integration is designed around Twilio's cloud telephony, but Agent-SIP works with any local SIP server—including Asterisk, FreePBX, 3CX, Kamailio, or a carrier trunk. It speaks SIP directly using UDP or TCP signaling and RTP audio, so it doesn't rely on a cloud telephony provider. In our own setup, it runs as extension 500 on a FreePBX box.
 
 <table>
   <tr>
@@ -31,7 +31,7 @@ _Select any screenshot to open the full-size image._
 
 ## ✨ Features
 
-- **Real phone calls** through a SIP extension using UDP signaling and RTP audio (PCMU or PCMA).
+- **Real phone calls** through a SIP extension using UDP or TCP signaling and RTP audio (PCMU or PCMA).
 - **OpenAI Realtime speech** with natural multilingual conversations, French defaults, configurable language and the `marin` voice.
 - **CALL BRIEF objectives** that tell the agent what to accomplish on each outbound call.
 - **MCP control** to make calls, steer the agent, speak, hang up, retrieve transcripts, inspect status, and save messages.
@@ -54,11 +54,11 @@ make up      # builds and starts
 Without Make, use the published image directly. Edit `.env` and, at minimum, provide your SIP server, extension credentials, reachable `SIP_ADVERTISE_HOST`, and `VOICE_API_KEY`:
 
 ```bash
-docker pull ghcr.io/ai-redcode/agent-sip:latest
+docker pull ghcr.io/frankdoersam/agent-sip:latest
 cp .env.docker.example .env
 docker run -d --name agent-sip --network host --env-file .env \
   -v ./var:/app/var \
-  ghcr.io/ai-redcode/agent-sip:latest
+  ghcr.io/frankdoersam/agent-sip:latest
 ```
 
 Open [http://localhost:8090](http://localhost:8090) and sign in with `admin` / `admin`.
@@ -218,12 +218,12 @@ Environment variables override settings that are not already populated in persis
 | --- | --- | --- |
 | `SIP_SERVER_HOST` | `127.0.0.1` | FreePBX/Asterisk host. |
 | `SIP_SERVER_PORT` | `5060` | PBX SIP port. |
-| `SIP_TRANSPORT` | `udp` | SIP transport; only UDP is supported. |
+| `SIP_TRANSPORT` | `udp` | SIP transport: udp or tcp. For FRITZ!Box try tcp if UDP receives no response. |
 | `SIP_USERNAME` | `200` | SIP extension/username. |
 | `SIP_AUTH_USERNAME` | empty | Authentication username; falls back to the extension where applicable. |
 | `SIP_PASSWORD` | empty | SIP password. |
 | `SIP_LOCAL_HOST` | `0.0.0.0` | Local bind address. |
-| `SIP_LOCAL_PORT` | `5062` | Local SIP UDP port. |
+| `SIP_LOCAL_PORT` | `5062` | Local SIP UDP port; TCP uses the connected socket port. |
 | `SIP_ADVERTISE_HOST` | `127.0.0.1` | Address advertised to the PBX in SIP/SDP. |
 | `SIP_RTP_PORT_START` / `SIP_RTP_PORT_END` | `40000` / `40100` | RTP UDP port range. |
 | `SIP_CODEC` | `pcmu` | G.711 codec: `pcmu` or `pcma`. |

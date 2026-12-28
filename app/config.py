@@ -802,8 +802,9 @@ class AppConfig:
         self.webhook.enabled = True
         if not self.sip.server_host.strip():
             raise ValueError("SIP server_host is required")
-        if self.sip.transport.lower() != "udp":
-            raise ValueError("Only UDP SIP transport is supported")
+        self.sip.transport = self.sip.transport.lower()
+        if self.sip.transport not in {"udp", "tcp"}:
+            raise ValueError("SIP transport must be udp or tcp")
         if self.sip.codec.lower() not in {"pcmu", "pcma"}:
             raise ValueError("codec must be pcmu or pcma")
         for name in ("server_port", "local_port", "rtp_port_start", "rtp_port_end"):

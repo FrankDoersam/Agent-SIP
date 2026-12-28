@@ -214,6 +214,56 @@ class RTPProtocol(asyncio.DatagramProtocol):
         self._receive_resample_state = None
 
 
+class SIPTCPTransport:
+    """Persistent SIP stream with message framing; RTP remains UDP."""
+    def __init__(self, ua):
+        self.ua = ua
+        self.writer = None
+        self.task = None
+        self.closed = False
+
+    async def connect(self):
+        reader, self.writer = await asyncio.wait_for(
+            asyncio.open_connection(*self.ua.server, local_addr=(self.ua.config.local_host, 0)), 5)
+        self.task = asyncio.create_task(self.read(reader, self.writer))
+
+    async def read(self, reader, writer):
+        try:
+            while not self.closed:
+                head = await reader.readuntil(b"\r\n\r\n")
+                if head == b"\r\n\r\n":
+                    writer.write(b"\r\n")
+                    await writer.drain()
+                    continue
+                head = head.lstrip(b"\r\n")
+                match = re.search(rb"(?im)^(?:Content-Length|l):[ \t]*(\d+)[ \t]*\r?$", head)
+                length = int(match.group(1)) if match else 0
+                if length > 1048576:
+                    raise ValueError("SIP body too large")
+                body = await reader.readexactly(length)
+                self.ua.datagram_received(head + body, self.ua.server)
+        except (OSError, EOFError, ValueError, asyncio.LimitOverrunError) as exc:
+            if not self.closed:
+                log.warning("SIP TCP connection lost: %s", exc)
+        finally:
+            writer.close()
+            if self.writer is writer:
+                self.writer = None
+                self.ua.registered = False
+
+    def sendto(self, data, addr):
+        if self.writer is None or self.writer.is_closing():
+            raise OSError("SIP TCP connection not ready")
+        self.writer.write(data)
+
+    def close(self):
+        self.closed = True
+        if self.writer:
+            self.writer.close()
+        if self.task:
+            self.task.cancel()
+
+
 class SIPUserAgent(asyncio.DatagramProtocol):
     def __init__(self, config, manager, ambient=None):
         self.config, self.manager = config, manager
@@ -258,36 +308,65 @@ class SIPUserAgent(asyncio.DatagramProtocol):
 
     def _branch(self): return "z9hG4bK" + secrets.token_hex(8)
     def _tag(self): return secrets.token_hex(6)
-    def _contact(self): return f"<sip:{self.config.username}@{self.config.advertise_host}:{self.config.local_port}>"
+    @property
+    def signaling_port(self):
+        if self.config.transport.lower() == "tcp" and self.transport and self.transport.writer:
+            return self.transport.writer.get_extra_info("sockname")[1]
+        return self.config.local_port
+
+    def _contact(self):
+        suffix = ";transport=tcp" if self.config.transport.lower() == "tcp" else ""
+        return f"<sip:{self.config.username}@{self.config.advertise_host}:{self.signaling_port}{suffix}>"
     def _request(self, method, uri, headers, body=""):
         base = [f"{method} {uri} SIP/2.0", *[f"{k}: {v}" for k, v in headers.items()], f"Content-Length: {len(body.encode())}", "", body]
         return "\r\n".join(base).encode()
 
     def build_register(self, authorization: str | None = None, expires: int = 300) -> bytes:
         uri = f"sip:{self.config.server_host}"
-        headers = {"Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self._branch()};rport", "From": f"<sip:{self.config.username}@{self.config.server_host}>;tag={self.register_tag}", "To": f"<sip:{self.config.username}@{self.config.server_host}>", "Call-ID": self.register_call_id, "CSeq": f"{self.cseq} REGISTER", "Contact": self._contact(), "Expires": str(expires), "Max-Forwards": "70"}
+        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()};rport", "From": f"<sip:{self.config.username}@{self.config.server_host}>;tag={self.register_tag}", "To": f"<sip:{self.config.username}@{self.config.server_host}>", "Call-ID": self.register_call_id, "CSeq": f"{self.cseq} REGISTER", "Contact": self._contact(), "Expires": str(expires), "Max-Forwards": "70"}
         if authorization: headers["Authorization"] = authorization
         self.cseq += 1
         return self._request("REGISTER", uri, headers)
 
     async def start(self):
         loop = asyncio.get_running_loop()
-        await loop.create_datagram_endpoint(lambda: self, local_addr=(self.config.local_host, self.config.local_port))
+        if self.config.transport.lower() == "tcp":
+            self.transport = SIPTCPTransport(self)
+            try:
+                await self.transport.connect()
+            except (OSError, TimeoutError) as exc:
+                log.warning("SIP TCP initial connection failed: %s", exc)
+        else:
+            await loop.create_datagram_endpoint(lambda: self, local_addr=(self.config.local_host, self.config.local_port))
         for port in range(self.config.rtp_port_start, self.config.rtp_port_end + 1, 2):
             try:
                 self.rtp_transport, self.rtp = await loop.create_datagram_endpoint(lambda: RTPProtocol(self), local_addr=(self.config.local_host, port))
                 self.rtp_port = port; break
             except OSError: continue
         if not self.rtp: raise RuntimeError("no RTP port available")
-        self._send_register(self.build_register())
+        if self.config.transport.lower() != "tcp" or self.transport.writer:
+            self._send_register(self.build_register())
         self.refresh_task = asyncio.create_task(self._refresh())
 
     async def _refresh(self):
+        elapsed = 0
         while True:
-            await asyncio.sleep(240)
-            if self.transport:
-                self.registered = False
-                self._send_register(self._authenticated_register())
+            await asyncio.sleep(5)
+            elapsed += 5
+            if not self.transport:
+                continue
+            try:
+                if self.config.transport.lower() == "tcp" and not self.transport.writer:
+                    await self.transport.connect()
+                    self.register_challenge = None
+                    self._send_register(self.build_register())
+                    elapsed = 0
+                elif elapsed >= (240 if self.registered else 15):
+                    self.registered = False
+                    self._send_register(self._authenticated_register())
+                    elapsed = 0
+            except (OSError, TimeoutError) as exc:
+                log.warning("SIP registration retry failed: %s", exc)
 
     def _send_register(self, request: bytes, expires: int = 300):
         self.transport.sendto(request, self.server)
@@ -322,8 +401,13 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         self._cancel_register_timeout()
         if self.transport:
             request = self._authenticated_register(expires=0)
-            self.transport.sendto(request, self.server)
-            log.info("SIP REGISTER sent to %s (expires=0)", self.config.server_host)
+            try:
+                self.transport.sendto(request, self.server)
+                if self.config.transport.lower() == "tcp" and self.transport.writer:
+                    await self.transport.writer.drain()
+                log.info("SIP REGISTER sent to %s (expires=0)", self.config.server_host)
+            except OSError:
+                pass
             self.transport.close()
         if self.rtp: await self.rtp.stop_sender()
         if self.rtp_transport: self.rtp_transport.close()
@@ -447,11 +531,11 @@ class SIPUserAgent(asyncio.DatagramProtocol):
     async def invite(self, number):
         log.info("OUTBOUND call to %s", number)
         session = await self.manager.start(secrets.token_hex(12), "outbound", number)
-        if self.transport is None:
+        if self.transport is None or (self.config.transport.lower() == "tcp" and not self.transport.writer):
             await self.manager.hangup(remote=True)
             raise SIPTransportNotReadyError("SIP transport not ready")
         uri = f"sip:{number}@{self.config.server_host}"
-        tag, branch = self._tag(), self._branch(); headers = {"Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={branch};rport", "From": f'"{self.manager.agent_name}" <sip:{self.manager.caller_id}@{self.config.server_host}>;tag={tag}', "To": f"<sip:{number}@{self.config.server_host}>", "Call-ID": session.call_id, "CSeq": f"{self.cseq} INVITE", "Contact": self._contact(), "Max-Forwards": "70", "Content-Type": "application/sdp"}
+        tag, branch = self._tag(), self._branch(); headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={branch};rport", "From": f'"{self.manager.agent_name}" <sip:{self.manager.caller_id}@{self.config.server_host}>;tag={tag}', "To": f"<sip:{number}@{self.config.server_host}>", "Call-ID": session.call_id, "CSeq": f"{self.cseq} INVITE", "Contact": self._contact(), "Max-Forwards": "70", "Content-Type": "application/sdp"}
         self.dialog = Dialog(self.server, session.call_id, headers["From"], headers["To"], self.cseq, invite_branch=branch); self.cseq += 1
         self.transport.sendto(self._request("INVITE", uri, headers, self._sdp()), self.server)
         session.ring_timeout_task = asyncio.create_task(self._ring_timeout(session))
@@ -479,7 +563,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         if self.rtp:
             self.rtp.start_sender()
         uri = re.search(r"<([^>]+)>", h.get("contact", "")); uri = uri.group(1) if uri else f"sip:{self.manager.active.number}@{self.config.server_host}"
-        headers = {"Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} ACK", "Max-Forwards": "70"}
+        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} ACK", "Max-Forwards": "70"}
         self.transport.sendto(self._request("ACK", uri, headers), addr); await self.manager.answered(self.manager.active)
 
     async def _outbound_authenticate(self, h, addr, proxy=False):
@@ -491,7 +575,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         # A final non-2xx INVITE response must be ACKed before starting the
         # authenticated INVITE transaction.
         ack_headers = {
-            "Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self.dialog.invite_branch};rport",
+            "Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self.dialog.invite_branch};rport",
             "From": self.dialog.from_header,
             "To": h.get("to", self.dialog.to_header),
             "Call-ID": self.dialog.call_id,
@@ -509,7 +593,7 @@ class SIPUserAgent(asyncio.DatagramProtocol):
             uri,
         )
         headers = {
-            "Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self.dialog.invite_branch};rport",
+            "Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self.dialog.invite_branch};rport",
             "From": self.dialog.from_header,
             "To": self.dialog.to_header,
             "Call-ID": self.dialog.call_id,
@@ -534,12 +618,12 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         if not self.dialog or not self.transport:
             return
         uri = f"sip:{session.number}@{self.config.server_host}"
-        headers = {"Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self.dialog.invite_branch};rport", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} CANCEL", "Max-Forwards": "70"}
+        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self.dialog.invite_branch};rport", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq} CANCEL", "Max-Forwards": "70"}
         self.transport.sendto(self._request("CANCEL", uri, headers), self.dialog.addr)
         self.dialog = None
 
     async def bye(self, session):
         if not self.dialog or not self.transport: return
         uri = f"sip:{session.number}@{self.config.server_host}"
-        headers = {"Via": f"SIP/2.0/UDP {self.config.advertise_host}:{self.config.local_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq + 1} BYE", "Max-Forwards": "70"}
+        headers = {"Via": f"SIP/2.0/{self.config.transport.upper()} {self.config.advertise_host}:{self.signaling_port};branch={self._branch()}", "From": self.dialog.from_header, "To": self.dialog.to_header, "Call-ID": self.dialog.call_id, "CSeq": f"{self.dialog.cseq + 1} BYE", "Max-Forwards": "70"}
         self.transport.sendto(self._request("BYE", uri, headers), self.dialog.addr); self.dialog = None
