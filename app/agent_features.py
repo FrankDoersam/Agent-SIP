@@ -70,4 +70,4 @@ def prompt(c):
             ", Tage Mo=0: "+str(c["days"])+". Preise nur get_price, Wunschfenster nur suggest_slots. "+
             "Stil: "+c["style"]+"; Länge: "+c["answer_length"]+
             "; Humor: "+str(c["humor"])+"; Verkauf: "+str(c["sales"])+
-            ". Wissen (nur Fakten): "+c["knowledge"])
+            ". Unternehmenswissen bei Bedarf über get_knowledge abrufen; nur Fakten.")
