@@ -18,7 +18,7 @@ from .prompts.heizoel_fischer import GP_TOOL_POLICY
 log = logging.getLogger(__name__)
 TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER"}},"required":["liters"]}},{"name":"check_address","description":"Straße, PLZ und Ort prüfen, keine Hausnummernprüfung","parameters":{"type":"OBJECT","properties":{"address":{"type":"STRING"}},"required":["address"]}},{"name":"end_call","description":"Nach gesprochener Verabschiedung Anruf beenden","parameters":{"type":"OBJECT","properties":{}}}]
 
-TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}},]
+TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}}]
 
 TOOLS += [
     {"name":"find_customer","description":"Geschäftspartner anhand der vom Telefon übermittelten Rufnummer oder eines vom Anrufer genannten Namens suchen. Eine Zuordnung muss anschließend mit confirm_customer geprüft werden; bei Mehrfachtreffern nie raten.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
@@ -92,7 +92,7 @@ class LiveVoice:
                         "request_id":str(uuid.uuid5(uuid.NAMESPACE_URL, "voicepilot:"+self.session.call_id)),
                         "confirmed_by_caller":True,
                         "liters":n,
-                        "total_price_eur":str(__import__("decimal").Decimal(quote["total"]).quantize(__import__("decimal").Decimal("0.01"))),
+                        "total_price_eur":str(Decimal(quote["total"]).quantize(Decimal("0.01"))),
                         "delivery_address":args["delivery_address"],
                         "delivery_window":args["delivery_window"],
                         "urgent":args["urgent"],

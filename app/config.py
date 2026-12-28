@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -912,6 +913,11 @@ class ConfigStore:
         if "AGENT_MAX_RINGS" in os.environ and "AGENT_MAX_RING_SECONDS" not in os.environ and "max_ring_seconds" not in data.get("agent", {}):
             cfg.agent.max_ring_seconds = int(cfg.agent.max_rings) * 5
         cfg.validate()
+        if len(cfg.mcp.auth_token) < 32:
+            # One-time random persistent secret; never ship a hardcoded bearer token.
+            cfg.mcp.auth_token = secrets.token_urlsafe(32)
+            self.save(cfg)
+            log.warning("Generated a persistent MCP authentication token; retrieve it from authenticated Settings.")
         return cfg
 
     def save(self, cfg: AppConfig) -> None:

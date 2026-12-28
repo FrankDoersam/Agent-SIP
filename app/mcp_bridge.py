@@ -107,6 +107,35 @@ async def save_message(
         "confirmed_by_caller": confirmed_by_caller,
     })
 
+@mcp.tool(description="Find existing GP by incoming caller number or their spoken name. Results must be confirmed before use.")
+async def find_customer(phone: str | None = None, name: str | None = None) -> dict[str, Any]:
+    return await _call("find_customer", {"phone": phone, "name": name})
+
+
+@mcp.tool(description="Verify an existing GP by name and stored phone or postal code. Never speak the opaque verification token.")
+async def confirm_customer(customer_id: str, name: str, phone: str | None = None, postal_code: str | None = None) -> dict[str, Any]:
+    return await _call("confirm_customer", {"customer_id": customer_id, "name": name, "phone": phone, "postal_code": postal_code})
+
+
+@mcp.tool(description="Create GP with role Sonstige after explicit caller consent. Requires phone, address and personal or company name.")
+async def create_customer(phone: str, street: str, house_number: str, postal_code: str, city: str,
+                          confirmed_by_caller: bool, first_name: str | None = None,
+                          last_name: str | None = None, company: str | None = None) -> dict[str, Any]:
+    return await _call("create_customer", dict(phone=phone, street=street, house_number=house_number,
+        postal_code=postal_code, city=city, confirmed_by_caller=confirmed_by_caller,
+        first_name=first_name, last_name=last_name, company=company))
+
+
+@mcp.tool(description="Store a confirmed nonbinding oil delivery request in verified GP notes, with idempotent request_id.")
+async def save_order_note(customer_id: str, verification_token: str, request_id: str, liters: int,
+                          delivery_address: str, delivery_window: str, urgent: bool,
+                          callback_requested: bool, confirmed_by_caller: bool,
+                          callback_number: str | None = None, notes: str | None = None) -> dict[str, Any]:
+    return await _call("save_order_note", dict(customer_id=customer_id, verification_token=verification_token,
+        request_id=request_id, liters=liters, delivery_address=delivery_address, delivery_window=delivery_window,
+        urgent=urgent, callback_requested=callback_requested, confirmed_by_caller=confirmed_by_caller,
+        callback_number=callback_number, notes=notes))
+
 
 def cli() -> None:
     mcp.run(transport="stdio")
