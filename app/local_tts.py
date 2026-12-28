@@ -28,8 +28,9 @@ async def synthesize(text, speed=0.95):
     import tempfile
     speed = max(.7, min(1.3, float(speed)))
     speaker = os.getenv("AGENT_XTTS_SPEAKER", "Ana Florence")
-    if os.getenv("AGENT_XTTS_LICENSE_ACCEPTED") != "1":
-        raise RuntimeError("XTTS requires explicit license acceptance: AGENT_XTTS_LICENSE_ACCEPTED=1")
+    from .local_settings import license_accepted
+    if not license_accepted():
+        raise RuntimeError("XTTS license not accepted: open Agent settings and confirm license")
     cache = Path("/app/var/tts-cache")
     key = hashlib.sha256(f"xtts-v2:{speaker}:{speed}:{text}".encode()).hexdigest()
     async with _lock:

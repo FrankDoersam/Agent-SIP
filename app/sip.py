@@ -515,10 +515,14 @@ class SIPUserAgent(asyncio.DatagramProtocol):
         number = re.search(r"sip:([^@>;]+)", h.get("from", ""))
         caller = number.group(1) if number else "unknown"
         if self._local_mode():
-            from .local_settings import allowed
+            from .local_settings import allowed, license_accepted
             if not allowed(caller):
                 log.info("Inbound call excluded by local caller filter")
                 self._respond(486, "Busy Here", h, addr)
+                return
+            if not license_accepted():
+                log.error("XTTS license missing: confirm in Agent settings before accepting calls")
+                self._respond(503, "Service Unavailable", h, addr)
                 return
         log.info("INBOUND call from %s", caller)
         session = await self.manager.start(h.get("call-id", secrets.token_hex(8)), "inbound", caller)

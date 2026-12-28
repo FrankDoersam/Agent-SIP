@@ -69,6 +69,7 @@ class LocalVoice:
 
     async def run(self):
         global _model
+        outcome = "failed"
         try:
             if _model is None:
                 _model = await asyncio.to_thread(Model, "/opt/vosk-de")
@@ -92,13 +93,14 @@ class LocalVoice:
                     break
             else:
                 await self.say("Vielen Dank für Ihren Anruf. Auf Wiederhören.")
+            outcome = "completed"
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Local voice session failed")
         finally:
             if self.ua.manager.active is self.session and not self.session.ending:
-                await self.ua.manager.hangup(outcome="completed")
+                await self.ua.manager.hangup(outcome=outcome)
 
     async def stop(self):
         if self.task and self.task is not asyncio.current_task():

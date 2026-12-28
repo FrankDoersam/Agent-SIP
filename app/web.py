@@ -39,6 +39,7 @@ class LocalVoiceBody(BaseModel):
     allowed_number: str
     business_name: str
     greeting_prompt: str
+    xtts_license_accepted: bool = False
 
 
 class LoginBody(BaseModel):
@@ -138,9 +139,9 @@ def create_app(runtime) -> FastAPI:
 
     @app.get("/api/local-voice")
     async def get_local_voice():
-        from .local_settings import load, DEFAULTS
+        from .local_settings import load, DEFAULTS, license_accepted
         cfg = load()
-        return {key: cfg[key] for key in DEFAULTS}
+        return {**{key: cfg[key] for key in DEFAULTS}, "xtts_license_effective": license_accepted()}
 
     @app.put("/api/local-voice")
     async def put_local_voice(body: LocalVoiceBody):

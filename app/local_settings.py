@@ -1,12 +1,13 @@
 """Persistent local voice settings shared by SIP and web UI."""
 import json
+import os
 import re
 import tempfile
 from pathlib import Path
 
 PATH = Path("/app/var/local-voice.json")
 DEFAULTS = {"filter_enabled": True, "allowed_number": "017684835031",
-            "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
+            "xtts_license_accepted": False, "business_name": "Heizöl Test", "greeting_prompt": "Wie kann ich Ihnen helfen?"}
 
 def normalize(number):
     n = re.sub(r"[\s().-]", "", number)
@@ -31,3 +32,7 @@ def save(values):
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         tmp = Path(f.name)
     tmp.replace(PATH)
+
+
+def license_accepted():
+    return os.getenv("AGENT_XTTS_LICENSE_ACCEPTED") == "1" or load().get("xtts_license_accepted") is True
