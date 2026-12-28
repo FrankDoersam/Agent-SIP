@@ -21,10 +21,10 @@ TOOLS = [{"name":"get_price","description":"Unverbindlichen Testpreis berechnen"
 TOOLS += [{"name":"suggest_slots","description":"Unverbindliche Lieferfenster, Montag=0","parameters":{"type":"OBJECT","properties":{"days":{"type":"ARRAY","items":{"type":"INTEGER"}},"earliest":{"type":"STRING","description":"HH:MM"}}}}]
 
 TOOLS += [
-    {"name":"find_customer","description":"GP suchen; Treffer verifizieren.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Anrufernummer oder vom Kunden genannte Telefonnummer, optional."},"name":{"type":"STRING","description":"Vorname/Nachname oder Firma, falls Rufnummer unbekannt oder Treffer nicht eindeutig."}}}},
-    {"name":"confirm_customer","description":"GP mit genanntem Namen und Rufnummer/PLZ prüfen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne ID aus find_customer, niemals aussprechen."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"Vom Kunden genannte Postleitzahl, falls Nummer nicht zur Identifizierung genügt."}},"required":["customer_id","name"]}},
+    {"name":"find_customer","description":"GP suchen; Treffer verifizieren.","parameters":{"type":"OBJECT","properties":{"phone":{"type":"STRING","description":"Optional; Standard Anrufernummer."},"name":{"type":"STRING","description":"Name/Firma bei Bedarf."}}}},
+    {"name":"confirm_customer","description":"GP mit genanntem Namen und Rufnummer/PLZ prüfen.","parameters":{"type":"OBJECT","properties":{"customer_id":{"type":"STRING","description":"Interne Treffer-ID."},"name":{"type":"STRING","description":"Vom Kunden genannter Name/Firma."},"postal_code":{"type":"STRING","description":"PLZ bei Bedarf."}},"required":["customer_id","name"]}},
     {"name":"create_customer","description":"Neukunden Sonstige nach erfolgloser Suche und Zustimmung anlegen.","parameters":{"type":"OBJECT","properties":{"first_name":{"type":"STRING"},"last_name":{"type":"STRING"},"company":{"type":"STRING"},"phone":{"type":"STRING"},"street":{"type":"STRING"},"house_number":{"type":"STRING"},"postal_code":{"type":"STRING"},"city":{"type":"STRING"},"confirmed_by_caller":{"type":"BOOLEAN","description":"True nur nach ausdrücklicher Zustimmung zur GP-Neuanlage."}},"required":["phone","street","house_number","postal_code","city","confirmed_by_caller"]}},
-    {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Bestätigter Wert aus delivery_windows."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"True ausschließlich nach ausdrücklicher Zustimmung zum Rückruf."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"True erst nach eindeutiger Zustimmung zur gesamten Zusammenfassung."}},"required":["liters","delivery_address","delivery_window","urgent","callback_requested","confirmed_by_caller"]}},
+    {"name":"save_order_note","description":"Bestätigten unverbindlichen Wunsch speichern; Erfolg nur saved=true.","parameters":{"type":"OBJECT","properties":{"liters":{"type":"INTEGER","description":"Bestätigte Literzahl."},"delivery_address":{"type":"STRING","description":"Vollständige bestätigte Lieferadresse."},"delivery_window":{"type":"STRING","description":"Bestätigter Wert aus delivery_windows."},"urgent":{"type":"BOOLEAN"},"callback_requested":{"type":"BOOLEAN","description":"Nur mit Rückrufzustimmung."},"callback_number":{"type":"STRING"},"notes":{"type":"STRING","description":"Zusätzliche Lieferhinweise und Kundenwünsche."},"confirmed_by_caller":{"type":"BOOLEAN","description":"Nur nach finaler Zustimmung."}},"required":["liters","delivery_address","delivery_window","confirmed_by_caller"]}},
 ]
 
 def compact_lookup(result):
@@ -92,7 +92,8 @@ class LiveVoice:
             if name == "get_price":
                 n = int(args["liters"])
                 if not 0<n<=100000: raise ValueError()
-                result = {"total":price(self.cfg,n)["total"],"price_per_liter":price(self.cfg,n)["price_per_liter"]}
+                quote = price(self.cfg,n)
+                result = {"total":quote["total"],"price_per_liter":quote["price_per_liter"]}
             elif name == "check_address":
                 key = ("address", args["address"].strip().casefold())
                 if key not in self.read_cache:
@@ -147,8 +148,8 @@ class LiveVoice:
                         "total_price_eur":str(Decimal(quote["total"]).quantize(Decimal("0.01"))),
                         "delivery_address":args["delivery_address"],
                         "delivery_window":args["delivery_window"],
-                        "urgent":args["urgent"],
-                        "callback_requested":args["callback_requested"],
+                        "urgent":args.get("urgent", False),
+                        "callback_requested":args.get("callback_requested", False),
                         "callback_number":args.get("callback_number"),
                         "notes":args.get("notes") or "",
                     }
@@ -182,13 +183,14 @@ class LiveVoice:
             self.session.usage = {"model": model, "reported": False}
             url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             async with websockets.connect(url+"?key="+key, max_size=8*1024*1024, open_timeout=10) as self.ws:
-                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).isoformat()+business_prompt(self.cfg)+"\nVorrang: Eine kurze Frage oder Antwort; Abschluss kompakt. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
+                prompt = self.cfg["live_prompt"]+"\nOrtszeit: "+datetime.now(ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%d %H:%M")+business_prompt(self.cfg)+"\nVorrang: Eine kurze Frage oder Antwort; Abschluss kompakt. GP-Treffer nicht offenlegen; bereits genannten Namen direkt verifizieren, sonst nur Nachnamen erfragen. Vorhandenen Suchstatus nutzen, nicht erneut suchen. Keine erneute Verifizierung nach Erfolg. Keine PLZ bei passender Nummer. Mehrere Adressen erst nach Verifizierung anbieten; Abweichungen klären. Kontakt vor Ort bestätigen und in notes speichern. Nur bestätigtes Tool-Zeitfenster speichern; Erfolg nur saved=true. Keine Lieferzusage. Nach Abschied end_call."
+                self.session.usage["optimization_version"] = "compact-v2"
                 self.session.usage["system_prompt_chars"] = len(prompt)
                 self.session.usage["tool_schema_chars"] = len(json.dumps(TOOLS, ensure_ascii=False, separators=(",",":")))
                 await self.send({"setup":{"model":"models/"+model.removeprefix("models/"),"contextWindowCompression":{"triggerTokens":16384,"slidingWindow":{"targetTokens":8192}},"generationConfig":{"maxOutputTokens":512,"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":self.cfg["live_voice"]}}}},"systemInstruction":{"parts":[{"text":prompt}]},"tools":[{"functionDeclarations":TOOLS}],"inputAudioTranscription":{},"outputAudioTranscription":{}}})
                 first = json.loads(await asyncio.wait_for(self.ws.recv(),15))
                 if "setupComplete" not in first: raise RuntimeError("Gemini setup not accepted")
-                opening = "Das Telefonat beginnt. Begrüße den Gesprächspartner jetzt."
+                opening = "Begrüßen, dann warten."
                 if self.session.direction == "inbound":
                     number = str(self.session.number or "")
                     if sum(c.isdigit() for c in number) >= 6:
@@ -200,7 +202,7 @@ class LiveVoice:
                     if self.initial_customer_lookup is not None:
                         opening += "\nInterner GP-Suchstatus (nicht vorlesen): " + json.dumps(compact_lookup(self.initial_customer_lookup), ensure_ascii=False, separators=(",",":"))
                     else:
-                        opening += "\nGP-Suche noch nicht erfolgreich durchgeführt. Bei Bestellwunsch zuerst find_customer ohne Argumente aufrufen; bei unbekannter Nummer nach Namen suchen."
+                        opening += "\nBei Bestellung find_customer; Name als Fallback."
                 if self.session.direction == "outbound" and self.session.prompt:
                     opening += "\nGesprächskontext und Auftrag (nicht wörtlich vorlesen):\n" + self.session.prompt
                 await self.send({"clientContent":{"turns":[{"role":"user","parts":[{"text":opening}]}],"turnComplete":True}})
